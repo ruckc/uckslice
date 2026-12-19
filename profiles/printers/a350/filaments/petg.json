@@ -1,0 +1,28 @@
+{
+  "type": "filament",
+  "_status": "unverified",
+  "hot_plate_temp": [
+    "70"
+  ],
+  "hot_plate_temp_initial_layer": [
+    "70"
+  ],
+  "cool_plate_temp": [
+    "70"
+  ],
+  "cool_plate_temp_initial_layer": [
+    "70"
+  ],
+  "eng_plate_temp": [
+    "70"
+  ],
+  "eng_plate_temp_initial_layer": [
+    "70"
+  ],
+  "textured_plate_temp": [
+    "70"
+  ],
+  "textured_plate_temp_initial_layer": [
+    "70"
+  ]
+}

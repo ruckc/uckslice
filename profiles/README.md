@@ -1,0 +1,79 @@
+# uckslice profiles
+
+Layered OrcaSlicer-format profiles (issues #3, #4, #5). Fragments are partial Orca
+`machine` / `process` / `filament` JSON files; `compose.py` flattens one choice per layer
+into complete profiles that the Orca CLI can load (`--load-settings "m.json;p.json" --load-filaments f.json`).
+Orca's own `inherits` is not used: layering is done by the composer, so each combination
+is explicit and pinned in this repo.
+
+Option keys were taken from Orca's `src/libslic3r/PrintConfig.cpp` (commit
+`3e1f6ede9d0d47782dad62a3fa090af1f7c844cc`, list in `known_keys.txt`) and from the bundled
+Creality profiles in `resources/profiles/Creality`. Re-extract `known_keys.txt` when the engine pin changes.
+
+## Layers (later wins)
+
+| Type | Order |
+|------|-------|
+| machine  | `base/machine.json` < `printers/<p>/machine.json` < `nozzles/<n>/machine.json` |
+| process  | `base/process.json` < `printers/<p>/process.json` < `nozzles/<n>/process.json` < optional `overlays/brick_layers.json` |
+| filament | `base/filament.json` < `filaments/<f>.json` < optional `printers/<p>/filaments/<f>.json` |
+
+Printers: `ender5`, `a350`. Nozzles: `0.2 0.4 0.6 0.8`. Filaments: `pla petg abs asa`.
+Keys starting with `_` are repo-only metadata (`_status`, `_limits`, `_source`, notes); they are stripped on compose.
+Composed names: `uckslice <printer> <nozzle> nozzle` (machine), `... process` / `... brick process`, `<FILAMENT> @<printer> <nozzle>`;
+process and filament set `compatible_printers` to the machine name.
+
+```
+python3 -I profiles/compose.py --printer ender5 --nozzle 0.4 --filament pla [--brick] --out build/
+python3 -I profiles/compose.py --all --out build/
+python3 -I profiles/validate.py          # exits 1 on error; warnings are informational
+```
+
+## Nozzle rule
+
+Layer height (and first-layer height) must be <= 80% of the nozzle diameter: 0.2 -> 0.16, 0.4 -> 0.32, 0.6 -> 0.48, 0.8 -> 0.64.
+Each nozzle sets `layer_height = initial_layer_print_height` (0.10/0.20/0.30/0.40), `max_layer_height` = the 80% cap,
+line widths ~105-110% of the nozzle (first layer wider), and speeds scaled for the nozzle.
+`validate.py` fails any composed set that breaks the cap. A UI should apply the same check to user-edited layer heights
+(warn when > 80%). Only **0.4 is the baseline**; 0.2/0.6/0.8 are marked `_status: untested` and produce validator warnings.
+Nothing is print-verified yet, including 0.4.
+
+## Printers
+
+### Ender 5 (issue #4) - Marlin 2, direct drive (Microswiss NG)
+Values from the firmware comment on issue #4 (provisional, firmware not flashed/tuned): bed 230x225x300 (stock 220x220),
+accel 500 everywhere (cap), max speed `{500,500,5,65}`, jerk 8/8/0.3/5, junction deviation off, retraction 1.0 mm (hard max 1.5),
+hotend max 275 C, bed max 125 C. `printable_area` carries a 5 mm margin on every side (5..225 x 5..220) until the probe offset is measured.
+Start gcode: bed heat/wait, `G28`, `G29`, `M420 S1`, nozzle heat, purge line. **Linear advance K is not set**:
+no `M900`, `enable_pressure_advance = 0` (validator enforces this).
+**TODO(issue #4):** probe offset `{-42,-10,0}` in firmware is a placeholder (NG bracket unmeasured); re-measure, then revisit mesh area,
+printable margin and purge-line position. Also open: E steps (400 vs ~424), old hotend PID, hotend sensor type.
+Hotend cap 275 C means ABS/ASA are fine, high-temp materials are not.
+
+### Snapmaker 2.0 A350 (issue #5) - **everything UNVERIFIED**
+Derived from the community PrusaSlicer bundle (forum.snapmaker.com thread 20338, post 4, 2021): Marlin flavor, 320x350 bed,
+accel 1000, feedrate 300, retraction 1 mm @ 65, start gcode (`G28`, heat, prime E20), end gcode. Deviations: Z height 325 (bundle 330),
+Y margin kept (`printable_area` 320x340), purge moved from Z0 to Z0.3, retraction z-hop 0. Bed/hotend caps (80 C / 275 C) are assumed
+and must be confirmed. Firmware header/thumbnail comments the touchscreen may expect are **not** emitted (format unknown).
+Needs a real print before any profile is trusted. The A350 filament overrides cap the bed at 80 C (ABS/ASA will likely warp; enclosure needed).
+
+## Filaments
+Baselines, flow/PA untuned; retraction inherits the printer (`filament_retract* = nil`).
+
+| | nozzle C (first) | bed C | fan % | flow | note |
+|-|-|-|-|-|-|
+| PLA  | 210 (215) | 60 | 100 | 1.00 | |
+| PETG | 240 (245) | 80 | 30-50 | 0.95 | stringing: tune retraction/temp |
+| ABS  | 250 (255) | 100 (105) | 0-30 | 0.98 | **enclosure required**, brim, ventilation |
+| ASA  | 255 (260) | 100 (105) | 0-30 | 0.98 | **enclosure required**, ventilation |
+
+## Brick layers overlay (`overlays/brick_layers.json`)
+Source: OrcaSlicer PR #8181 "Brick Layers / Staggered Perimeter implementation" (state OPEN, not merged into Orca main at the pinned key list;
+the engine pin must be a build that contains it). Config key: **`staggered_perimeters`** (bool, "Stagger perimeters"; GUI: Quality > walls).
+Behavior from the diff: odd-numbered inset perimeters (2nd, 4th, ...) of the outermost walls are raised by half a layer height and printed after
+the even ones; the PR applies its own extrusion multiplier (1.5 on layer 1, 0.5 on the layer before the last), so **no manual flow tweak is recommended**.
+Preconditions enforced by the PR's GUI (and by `validate.py`): `initial_layer_print_height == layer_height`; `top_surface_line_width == outer_wall_line_width`;
+`wall_generator = arachne`; `spiral_mode = 0`; adaptive layer height unsupported. The overlay also sets `wall_sequence = inner wall/outer wall`
+(inner-outer-inner is disabled by the PR) and `only_one_wall_first_layer = 0` (known flow bug). Use `wall_loops >= 2` (<= 1 wall has nothing to stagger).
+Known issues (alpha): hole perimeters not staggered; wall slope ignored; multi-height objects only handle the tallest.
+The key name is from the PR source; confirm it against the pinned build's exported config before shipping.

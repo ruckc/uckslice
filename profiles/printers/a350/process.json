@@ -1,0 +1,13 @@
+{
+  "type": "process",
+  "_status": "unverified",
+  "default_acceleration": "800",
+  "initial_layer_acceleration": "500",
+  "outer_wall_acceleration": "500",
+  "inner_wall_acceleration": "800",
+  "top_surface_acceleration": "500",
+  "travel_acceleration": "1000",
+  "bridge_acceleration": "500",
+  "travel_speed": "150",
+  "initial_layer_travel_speed": "100"
+}

@@ -1,0 +1,100 @@
+{
+  "type": "machine",
+  "_status": "unverified",
+  "_limits": {
+    "nozzle_max_c": 275,
+    "bed_max_c": 80,
+    "enclosure": "optional official enclosure"
+  },
+  "_source": "Community PrusaSlicer bundle (forum.snapmaker.com thread 20338 post 4, 2021); bed 320x350 there, Z 330 there vs 325 requested. UNVERIFIED limits: nozzle 275 / bed 80 are from memory of Snapmaker specs, confirm.",
+  "name": "uckslice Snapmaker A350",
+  "gcode_flavor": "marlin",
+  "printer_model": "uckslice Snapmaker 2.0 A350",
+  "printable_area": [
+    "0x0",
+    "320x0",
+    "320x340",
+    "0x340"
+  ],
+  "printable_height": "325",
+  "_bed_note": "Sources conflict on bed size (320x350 in bundle/spec, other sources differ); a 10 mm Y margin is kept (340).",
+  "machine_max_acceleration_x": [
+    "1000",
+    "1000"
+  ],
+  "machine_max_acceleration_y": [
+    "1000",
+    "1000"
+  ],
+  "machine_max_acceleration_z": [
+    "200",
+    "200"
+  ],
+  "machine_max_acceleration_e": [
+    "1000",
+    "5000"
+  ],
+  "machine_max_acceleration_extruding": [
+    "1000",
+    "1250"
+  ],
+  "machine_max_acceleration_retracting": [
+    "1000",
+    "1250"
+  ],
+  "machine_max_acceleration_travel": [
+    "1000",
+    "1000"
+  ],
+  "machine_max_speed_x": [
+    "300",
+    "200"
+  ],
+  "machine_max_speed_y": [
+    "300",
+    "200"
+  ],
+  "machine_max_speed_z": [
+    "12",
+    "12"
+  ],
+  "machine_max_speed_e": [
+    "120",
+    "120"
+  ],
+  "machine_max_jerk_x": [
+    "10",
+    "10"
+  ],
+  "machine_max_jerk_y": [
+    "10",
+    "10"
+  ],
+  "machine_max_jerk_z": [
+    "0.2",
+    "0.4"
+  ],
+  "machine_max_jerk_e": [
+    "2.5",
+    "2.5"
+  ],
+  "machine_max_junction_deviation": [
+    "0",
+    "0"
+  ],
+  "retraction_length": [
+    "1"
+  ],
+  "retraction_speed": [
+    "65"
+  ],
+  "deretraction_speed": [
+    "40"
+  ],
+  "z_hop": [
+    "0"
+  ],
+  "machine_pause_gcode": "M601",
+  "machine_start_gcode": "; uckslice Snapmaker 2.0 A350 start gcode -- UNVERIFIED, derived from community PrusaSlicer bundle\n; (forum.snapmaker.com thread 20338, post 4). Needs a real-print check (issue #5).\n; TODO(issue #5): firmware (v1.9.x) may expect Snapmaker header comments / thumbnail; not added (unknown exact format).\nM140 S[bed_temperature_initial_layer_single]\nM104 S[nozzle_temperature_initial_layer]\nG90\nM83\nG28 ; home\nM190 S[bed_temperature_initial_layer_single]\nM109 S[nozzle_temperature_initial_layer]\nG1 X-10 Y-10 F3000 ; bundle moved here before priming (UNVERIFIED coordinates)\nG1 Z0.3 F1800 ; bundle used Z0; raised for safety\nG92 E0\nG1 E20 F200 ; prime\nG92 E0\nG1 Z2 F1800\n",
+  "machine_end_gcode": "; uckslice A350 end gcode (from community bundle, UNVERIFIED)\nM104 S0\nM140 S0\nM107\nG90\nG92 E0\nG1 E-1 F300\nG1 Z325 E-1 F3000\nG1 X0 F3000\nG1 Y350 F3000\nG28 X0 Y0\nM84\n"
+}
