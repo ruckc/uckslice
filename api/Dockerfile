@@ -9,9 +9,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends python3 python3
     && rm -rf /var/lib/apt/lists/* && python3 -m venv /opt/venv
 ENV PATH=/opt/venv/bin:$PATH
 WORKDIR /app
-# dependencies first (cached unless pyproject changes), then code
+# dependencies first (cached unless pyproject changes): install the declared dependency list only,
+# so the layer does not depend on the package layout
 COPY api/pyproject.toml ./
-RUN mkdir -p uckslice/engine && touch uckslice/__init__.py uckslice/engine/__init__.py && pip install --no-cache-dir . && rm -rf uckslice
+RUN python3 -c "import tomllib;print('\n'.join(tomllib.load(open('pyproject.toml','rb'))['project']['dependencies']))" > /tmp/req.txt \
+    && pip install --no-cache-dir -r /tmp/req.txt
 COPY api/uckslice ./uckslice
 COPY api/config ./config
 RUN pip install --no-cache-dir --no-deps .
