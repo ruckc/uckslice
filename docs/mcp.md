@@ -59,8 +59,10 @@ Integration hooks (import-safe, `api/uckslice/`):
 - `readiness.mark_needs_reset(printer_id, reason)`, `readiness.mark_ready(printer_id, filament, nozzle)`,
   `readiness.get_readiness(printer_id)`: for the print-end watcher (call `mark_needs_reset` when a print ends).
   The app binds the DB at startup (`readiness.bind(db)`).
-- `notify.set_notifier(fn)` where `fn(event: str, payload: dict) -> None`; default is a no-op. Event
-  `operator_request` carries `id, printer_id, action, message`.
+- `notify.notify(event, payload)` routes to the push service (see docs/pwa-push.md). `request_operator_action`
+  sends event `operator_action_requested` with `title`, `body`, `url`, `tag`.
+- The app registers `watcher.on_print_end` so every finished/failed/cancelled print calls
+  `readiness.mark_needs_reset`.
 
 ## Client config
 

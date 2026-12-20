@@ -11,6 +11,7 @@ from .profiles import ProfileError, ProfileStore
 class JobQueue:
     def __init__(self, db: DB, engine: EngineAdapter, profiles: ProfileStore, data_dir: Path):
         self.db, self.engine, self.profiles, self.data_dir = db, engine, profiles, data_dir
+        self.notifier = None  # PushService; set by the app (optional)
         self.q: queue.Queue[int | None] = queue.Queue()
         self.thread = threading.Thread(target=self._run, daemon=True)
 
@@ -37,6 +38,13 @@ class JobQueue:
 
     def _fail(self, jid, msg):
         self.db.execute("UPDATE jobs SET status='failed', error=?, finished_at=CURRENT_TIMESTAMP WHERE id=?", (msg, jid))
+        self._notify("slice_failed", "Slice failed", jid, msg[:200])
+
+    def _notify(self, event, title, jid, body=""):
+        if not self.notifier:
+            return
+        j = self.db.one("SELECT model_name FROM jobs WHERE id=?", (jid,)) or {}
+        self.notifier.notify(event, title, f"{j.get('model_name', '')} {body}".strip(), f"/jobs/{jid}", f"job-{jid}")
 
     def _process(self, jid: int):
         job = self.db.one("SELECT * FROM jobs WHERE id=?", (jid,))
@@ -55,3 +63,4 @@ class JobQueue:
             return self._fail(jid, str(e))
         self.db.execute("UPDATE jobs SET status='done', gcode_path=?, log=?, finished_at=CURRENT_TIMESTAMP WHERE id=?",
                         (str(res.gcode_path), res.log[-5000:], jid))
+        self._notify("slice_finished", "Slice finished", jid)

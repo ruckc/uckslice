@@ -66,6 +66,9 @@ def mount_mcp(app) -> MCPServer:
         async with orig(a) as state:
             tokens.ensure_schema(a.state.db)
             readiness.bind(a.state.db)
+            # a finished/failed/cancelled print leaves the bed dirty: a human must reset the machine
+            a.state.watcher.on_print_end(
+                lambda printer_id, outcome: readiness.mark_needs_reset(printer_id, f"print {outcome}"))
             async with mcp.session_manager.run():
                 yield state
 

@@ -7,7 +7,7 @@ from fastapi.responses import FileResponse
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from pydantic import BaseModel
 
-from . import octoprint
+from . import notify, octoprint, push
 from .config import Settings
 from .crypto import SecretBox
 from .db import DB
@@ -15,6 +15,7 @@ from .engine.base import EngineAdapter
 from .engine.orca import OrcaAdapter
 from .jobs import JobQueue
 from .mcp import mount_mcp
+from .octoprint_events import OctoPrintWatcher
 from .profile_editor import EditorError, ProfileEditor
 from .profiles import ProfileStore
 
@@ -50,11 +51,19 @@ def create_app(settings: Settings | None = None, engine: EngineAdapter | None = 
         app.state.editor = ProfileEditor(s.profiles_dir, s.profiles_override_dir or s.data_dir / "profiles")
         eng = engine or OrcaAdapter(s.orca_bin, s.orca_xvfb)
         app.state.queue = JobQueue(app.state.db, eng, app.state.profiles, s.data_dir)
+        app.state.push = push.build_service(app.state.db, s.data_dir)
+        app.state.queue.notifier = app.state.push
+        notify.set_service(app.state.push)
+        app.state.watcher = OctoPrintWatcher.from_env(app.state.db, app.state.box, app.state.printers, app.state.push)
         app.state.queue.start()
+        app.state.watcher.start()
         yield
+        app.state.watcher.stop()
         app.state.queue.stop()
+        app.state.push.close()
 
     app = FastAPI(title="uckslice", lifespan=lifespan)
+    app.include_router(push.router)
 
     def printer_view(st, pid):
         p = st.printers[pid]
@@ -174,6 +183,8 @@ def create_app(settings: Settings | None = None, engine: EngineAdapter | None = 
         except octoprint.OctoPrintError as e:
             raise HTTPException(502, str(e))
         st.db.execute("UPDATE jobs SET sent=1 WHERE id=?", (j["id"],))
+        st.push.notify("upload_done", f"Uploaded to {st.printers[pid]['name']}",
+                       f"{j['model_name']} is selected; start it on OctoPrint.", "/jobs", f"upload-{j['id']}")
 
     def raw_job(st, jid):
         j = st.db.one("SELECT * FROM jobs WHERE id=?", (jid,))

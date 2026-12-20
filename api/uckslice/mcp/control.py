@@ -87,5 +87,7 @@ def register(mcp, deps: Deps) -> None:
         if printer not in st.printers:
             raise ToolError(f"unknown printer {printer!r}; known: {sorted(st.printers)}")
         req = readiness.create_request(printer, action, message, st.db)
-        notify.notify("operator_request", {k: req[k] for k in ("id", "printer_id", "action", "message")})
+        name = st.printers[printer]["name"]
+        notify.notify("operator_action_requested", {"title": f"{name}: {action.replace('_', ' ')}",
+                                                    "body": message, "url": "/", "tag": f"operator-{req['id']}"})
         return req

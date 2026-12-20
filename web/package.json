@@ -15,6 +15,7 @@
 		"lint": "eslint . && prettier --check .",
 		"format": "prettier --write .",
 		"screenshot": "node scripts/screenshot.mjs",
+		"screenshot:notifications": "node scripts/screenshot-notifications.mjs",
 		"screenshot:gcode": "node scripts/screenshot-gcode.mjs"
 	},
 	"dependencies": {

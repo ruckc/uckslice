@@ -168,15 +168,31 @@ def test_status_and_readiness_gate(app):
 def test_operator_request(app):
     from uckslice import notify
     seen = []
-    notify.set_notifier(lambda e, p: seen.append((e, p)))
+
+    class Fake:
+        def notify(self, event, title, body, url, tag):
+            seen.append((event, title, body))
+
+    prev = notify._service
+    notify.set_service(Fake())
     try:
         r = call(app, "request_operator_action", printer="ender5", action="clear_bed", message="clear the bed, load PETG")
     finally:
-        notify.set_notifier(None)
-    assert r["status"] == "open" and seen[0][0] == "operator_request" and seen[0][1]["action"] == "clear_bed"
+        notify.set_service(prev)
+    assert r["status"] == "open" and seen[0][0] == "operator_action_requested"
+    assert "clear bed" in seen[0][1] and seen[0][2] == "clear the bed, load PETG"
     reqs = app.state.c.get("/api/operator-requests").json()
     assert reqs[0]["message"] == "clear the bed, load PETG"
     with pytest.raises(ToolError):
         call(app, "request_operator_action", printer="ender5", action="explode", message="x")
     app.state.c.put("/api/printers/ender5/readiness", json={"state": "ready", "filament": "pla", "nozzle": "0.4"})
     assert app.state.c.get("/api/operator-requests").json() == []  # marking ready resolves open requests
+
+
+def test_print_end_marks_needs_reset(app):
+    """Merge wiring: the OctoPrint watcher's print-end callback must dirty the printer."""
+    from uckslice import readiness
+    readiness.mark_ready("ender5", "pla", "0.4")
+    assert readiness.get_readiness("ender5")["state"] == "ready"
+    app.state.watcher._print_ended("ender5", "finished")
+    assert readiness.get_readiness("ender5")["state"] == "needs_reset"

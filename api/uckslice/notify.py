@@ -1,23 +1,27 @@
-"""Pluggable notification hook. Default is a no-op; the push/notification module installs a real sender.
+"""Generic notification entry point for other modules: notify(event, payload).
 
-Contract (keep tiny): `notify(event: str, payload: dict) -> None`, must not raise, may be called from any thread.
-Events emitted so far: "operator_request" (payload: id, printer, action, message)."""
+payload keys (all optional): title, body, url, tag. Events are the keys in push.EVENTS, e.g.
+"needs_reset" or "operator_action_requested" (the caller supplies title/body, e.g.
+{"title": "Ender 5: load PETG 0.4", "body": "..."}). Synchronous, never raises.
+Uses the PushService registered by the app at startup (set_service); a no-op before that.
+"""
 import logging
-from collections.abc import Callable
 
 log = logging.getLogger("uckslice.notify")
-_sender: Callable[[str, dict], None] | None = None
+_service = None
 
 
-def set_notifier(fn: Callable[[str, dict], None] | None) -> None:
-    global _sender
-    _sender = fn
+def set_service(svc) -> None:
+    global _service
+    _service = svc
 
 
 def notify(event: str, payload: dict) -> None:
-    if _sender is None:
-        return
     try:
-        _sender(event, payload)
-    except Exception:  # a broken notifier must never break the caller
-        log.exception("notifier failed for %s", event)
+        if _service is None:
+            return
+        payload = payload or {}
+        _service.notify(event, payload.get("title") or "uckslice", payload.get("body", ""),
+                        payload.get("url", "/"), payload.get("tag"))
+    except Exception as e:
+        log.warning("notify(%s) failed: %s", event, e)

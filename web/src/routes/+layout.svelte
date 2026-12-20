@@ -1,12 +1,19 @@
 <script lang="ts">
 	import '@ruckc/truss-ui/styles.css';
-	import { AppShell, NavList, Toaster } from '@ruckc/truss-ui';
+	import { AppShell, Button, NavList, Toaster } from '@ruckc/truss-ui';
 	import { page } from '$app/state';
 	import { onMount } from 'svelte';
+	import { canInstall, initInstallPrompt, onInstallChange, promptInstall } from '../lib/pwa';
 
 	let { children } = $props();
 	const path = $derived(page.url.pathname);
 	let octoprints = $state<{ label: string; href: string }[]>([]);
+	let installable = $state(false);
+	onMount(() => {
+		initInstallPrompt();
+		installable = canInstall();
+		return onInstallChange(() => (installable = canInstall()));
+	});
 	onMount(async () => {
 		try {
 			const res = await fetch('/api/printers');
@@ -23,7 +30,12 @@
 	const items = $derived([
 		{ label: 'Slice', href: '/', current: path === '/' },
 		{ label: 'Jobs', href: '/jobs', current: path.startsWith('/jobs') },
-		{ label: 'Profiles', href: '/profiles', current: path.startsWith('/profiles') }
+		{ label: 'Profiles', href: '/profiles', current: path.startsWith('/profiles') },
+		{
+			label: 'Notifications',
+			href: '/settings/notifications',
+			current: path.startsWith('/settings')
+		}
 	]);
 </script>
 
@@ -32,6 +44,9 @@
 		<NavList label="Main" orientation="vertical" {items} />
 		{#if octoItems.length}
 			<NavList label="OctoPrint" orientation="vertical" items={octoItems} />
+		{/if}
+		{#if installable}
+			<Button size="sm" variant="minimal" onclick={promptInstall}>Install app</Button>
 		{/if}
 	{/snippet}
 	{@render children()}
