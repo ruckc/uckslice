@@ -1,4 +1,5 @@
 """Single-worker job queue: one slice at a time."""
+import json
 import queue
 import threading
 from pathlib import Path
@@ -6,6 +7,7 @@ from pathlib import Path
 from .db import DB
 from .engine.base import EngineAdapter, SliceError, SliceRequest
 from .profiles import ProfileError, ProfileStore
+from .settings_api import apply_to_profile, load_catalog
 
 
 class JobQueue:
@@ -56,6 +58,12 @@ class JobQueue:
         except ProfileError as e:
             return self._fail(jid, str(e))
         overrides = {}
+        eff = json.loads(job.get("effective_overrides") or "{}")  # derived chain + per-job overrides (#22/#23)
+        if eff:
+            try:
+                prof = apply_to_profile(load_catalog(self.profiles.root), prof, eff)
+            except (KeyError, OSError, ValueError) as e:
+                return self._fail(jid, f"cannot apply overrides: {e}")
         req = SliceRequest(Path(job["model_path"]), self.data_dir / "jobs" / str(jid) / "out", prof, overrides)
         try:
             res = self.engine.slice(req)

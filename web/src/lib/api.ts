@@ -32,6 +32,10 @@ export type JobOptions = {
 	nozzle: number;
 	filament: string;
 	brickLayers: boolean;
+	/** Per-job setting overrides (catalog key -> Orca-form value), validated server-side. */
+	overrides?: Record<string, string | string[]>;
+	/** Id of a derived profile (#23) applied under the overrides. */
+	derivedProfile?: string | null;
 };
 
 const NOZZLES = [0.2, 0.4, 0.6, 0.8];
@@ -117,13 +121,24 @@ const mock = {
 export type Source = 'api' | 'mock';
 export type Result<T> = { data: T; source: Source };
 
+class BackendError extends Error {}
+
 async function call<T>(path: string, fallback: () => T, init?: RequestInit): Promise<Result<T>> {
 	try {
 		const res = await fetch(`/api${path}`, init);
 		const ct = res.headers.get('content-type') ?? '';
-		if (!res.ok || !ct.includes('json')) throw new Error(`HTTP ${res.status}`);
-		return { data: (await res.json()) as T, source: 'api' };
-	} catch {
+		if (!ct.includes('json')) throw new Error(`HTTP ${res.status}`);
+		const body = await res.json();
+		if (!res.ok) {
+			// The backend answered: surface its validation errors instead of silently using mock data.
+			const d = body?.detail;
+			const msg =
+				Array.isArray(d?.errors) && d.errors.length ? d.errors.join('; ') : (d?.message ?? d);
+			throw new BackendError(typeof msg === 'string' ? msg : `HTTP ${res.status}`);
+		}
+		return { data: body as T, source: 'api' };
+	} catch (e) {
+		if (e instanceof BackendError) throw e;
 		return { data: fallback(), source: 'mock' };
 	}
 }
@@ -132,18 +147,27 @@ export const api = {
 	printers: () => call('/printers', () => mock.printers),
 	profiles: () => call('/profiles', () => mock.profiles),
 	jobs: () => call('/jobs', () => [...mock.jobs]),
-	/** Multipart: `model` file plus `options` JSON. */
+	/** Multipart form: `model` file plus the job fields (POST /api/jobs). */
 	createJob(model: File, options: JobOptions) {
 		const body = new FormData();
 		body.append('model', model);
-		body.append('options', JSON.stringify(options));
+		body.append('printer', options.printer);
+		body.append('nozzle', String(options.nozzle));
+		body.append('filament', options.filament.toLowerCase());
+		body.append('brick_layers', String(options.brickLayers));
+		if (options.overrides && Object.keys(options.overrides).length)
+			body.append('overrides', JSON.stringify(options.overrides));
+		if (options.derivedProfile) body.append('derived_profile', options.derivedProfile);
 		return call<Job>(
 			'/jobs',
 			() => {
 				const job: Job = {
 					id: `j${mock.jobs.length + 1}`,
 					model: model.name,
-					...options,
+					printer: options.printer,
+					nozzle: options.nozzle,
+					filament: options.filament,
+					brickLayers: options.brickLayers,
 					status: 'queued',
 					createdAt: new Date().toISOString()
 				};

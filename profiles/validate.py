@@ -174,9 +174,10 @@ def check_combo(printer, nozzle, fil, brick):
 def main():
     quiet = "--quiet" in sys.argv
     base = HERE
-    for root, _, files in os.walk(base):
+    for root, dirs, files in os.walk(base):
+        dirs[:] = [d for d in dirs if d != "derived_templates"]  # derived-profile templates are not fragments
         for fn in sorted(files):
-            if fn.endswith(".json"):
+            if fn.endswith(".json") and fn != "settings_catalog.json":
                 path = os.path.join(root, fn)
                 try:
                     check_fragment(os.path.relpath(path, base), json.load(open(path)))

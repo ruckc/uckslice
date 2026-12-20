@@ -1,6 +1,8 @@
 <script lang="ts">
 	import { Button, FileUpload, Page, Select, Switch, toasts } from '@ruckc/truss-ui';
 	import PlateView from '../lib/plate/PlateView.svelte';
+	import JobOverrides from '../lib/settings/JobOverrides.svelte';
+	import type { Values } from '../lib/settings/catalog';
 	import { api, type Printer, type Job } from '../lib/api';
 
 	let printers = $state<Printer[]>([]);
@@ -8,6 +10,8 @@
 	let nozzle = $state<number | null>(0.4);
 	let filament = $state<string | null>('PLA');
 	let brickLayers = $state(false);
+	let overrides = $state<Values>({});
+	let derivedProfile = $state<string | null>(null);
 	let file = $state<File | null>(null);
 	let job = $state<Job | null>(null);
 	let busy = $state(false);
@@ -29,10 +33,21 @@
 		if (!file || !printer || nozzle === null || !filament) return;
 		busy = true;
 		const upload = (await plate?.exportFile()) ?? file;
-		const r = await api.createJob(upload, { printer, nozzle, filament, brickLayers });
-		job = r.data;
+		try {
+			const r = await api.createJob(upload, {
+				printer,
+				nozzle,
+				filament,
+				brickLayers,
+				overrides: $state.snapshot(overrides),
+				derivedProfile
+			});
+			job = r.data;
+			toasts.success(`Job ${r.data.id} queued${r.source === 'mock' ? ' (mock)' : ''}`);
+		} catch (e) {
+			toasts.danger(e instanceof Error ? e.message : String(e));
+		}
 		busy = false;
-		toasts.success(`Job ${r.data.id} queued${r.source === 'mock' ? ' (mock)' : ''}`);
 	}
 
 	async function send() {
@@ -65,6 +80,14 @@
 			<Select label="Nozzle" options={nozzleOptions} bind:value={nozzle} />
 			<Select label="Filament" options={filamentOptions} bind:value={filament} />
 			<Switch label="Brick layers" bind:checked={brickLayers} />
+			<JobOverrides
+				{printer}
+				{nozzle}
+				{filament}
+				brick={brickLayers}
+				bind:overrides
+				bind:derivedId={derivedProfile}
+			/>
 			<div class="row">
 				<Button
 					type="submit"

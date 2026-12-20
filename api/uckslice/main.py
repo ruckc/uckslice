@@ -1,3 +1,4 @@
+import json
 import shutil
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -13,11 +14,14 @@ from .crypto import SecretBox
 from .db import DB
 from .engine.base import EngineAdapter
 from .engine.orca import OrcaAdapter
+from .job_options import decorate_job, prepare as prepare_job_options
 from .jobs import JobQueue
 from .mcp import mount_mcp
 from .octoprint_events import OctoPrintWatcher
 from .profile_editor import EditorError, ProfileEditor
 from .profiles import ProfileStore
+from .settings_api import router as settings_router
+from .derived import router as derived_router
 
 
 class PrinterUpdate(BaseModel):
@@ -64,6 +68,8 @@ def create_app(settings: Settings | None = None, engine: EngineAdapter | None = 
 
     app = FastAPI(title="uckslice", lifespan=lifespan)
     app.include_router(push.router)
+    app.include_router(settings_router)  # /api/settings/*  (#22)
+    app.include_router(derived_router)  # /api/derived-profiles/*  (#23)
 
     def printer_view(st, pid):
         p = st.printers[pid]
@@ -132,13 +138,18 @@ def create_app(settings: Settings | None = None, engine: EngineAdapter | None = 
 
     @app.post("/api/jobs", status_code=202)
     def create_job(request: Request, model: UploadFile = File(...), printer: str = Form(...),
-                   nozzle: str = Form(...), filament: str = Form(...), brick_layers: bool = Form(False)):
+                   nozzle: str = Form(...), filament: str = Form(...), brick_layers: bool = Form(False),
+                   overrides: str | None = Form(None), derived_profile: str | None = Form(None)):
         st = request.app.state
         if printer not in st.printers:
             raise HTTPException(422, "unknown printer")
+        opts = prepare_job_options(request, printer, nozzle, filament, brick_layers, overrides, derived_profile)
+        brick_layers = opts["brick"]
         name = Path(model.filename or "model.stl").name
-        cur = st.db.execute("INSERT INTO jobs(printer,nozzle,filament,brick_layers,model_name,status) "
-                            "VALUES(?,?,?,?,?, 'queued')", (printer, nozzle, filament, int(brick_layers), name))
+        cur = st.db.execute("INSERT INTO jobs(printer,nozzle,filament,brick_layers,model_name,status,overrides,"
+                            "derived_profile,effective_overrides) VALUES(?,?,?,?,?, 'queued',?,?,?)",
+                            (printer, nozzle, filament, int(brick_layers), name, json.dumps(opts["overrides"]),
+                             opts["derived_profile"], json.dumps(opts["effective"])))
         jid = cur.lastrowid
         d = st.s.data_dir / "jobs" / str(jid)
         d.mkdir(parents=True, exist_ok=True)
@@ -158,7 +169,7 @@ def create_app(settings: Settings | None = None, engine: EngineAdapter | None = 
             j.pop(k)
         j["brick_layers"] = bool(j["brick_layers"])
         j["sent"] = bool(j["sent"])
-        return j
+        return decorate_job(j)
 
     @app.get("/api/jobs")
     def list_jobs(request: Request):

@@ -12,6 +12,8 @@
 		toasts
 	} from '@ruckc/truss-ui';
 	import { profileApi, type Composed, type Fragment } from '../../lib/profileApi';
+	import SettingsPanel from '../../lib/settings/SettingsPanel.svelte';
+	import type { Scope, Values } from '../../lib/settings/catalog';
 
 	const PRINTERS = ['ender5', 'a350'];
 	const NOZZLES = ['0.2', '0.4', '0.6', '0.8'];
@@ -29,6 +31,7 @@
 	let modified = $state(false);
 	let draft = $state<Record<string, unknown>>({});
 	let rawMode = $state(false);
+	let panelMode = $state(false);
 	let rawText = $state('');
 	let rawError = $state('');
 	let newKey = $state('');
@@ -105,6 +108,9 @@
 		return () => clearTimeout(t);
 	});
 
+	const fragScope = $derived(
+		(['machine', 'process', 'filament'] as Scope[]).find((s) => s === draft.type) ?? 'process'
+	);
 	const fmt = (v: unknown) => (typeof v === 'string' ? v : JSON.stringify(v));
 	function setValue(key: string, text: string) {
 		const prev = draft[key];
@@ -208,10 +214,33 @@
 							default
 						</Tag>{/if}
 					{#if dirty}<Tag intent="primary">unsaved</Tag>{/if}
-					<Switch label="Raw JSON" bind:checked={rawMode} />
+					<Switch
+						label="Settings panel"
+						bind:checked={panelMode}
+						onchange={(on) => on && (rawMode = false)}
+					/>
+					<Switch
+						label="Raw JSON"
+						bind:checked={rawMode}
+						onchange={(on) => {
+							if (on) {
+								panelMode = false;
+								rawText = JSON.stringify(draft, null, 2);
+							}
+						}}
+					/>
+					<a href="/profiles/derived">Derived profiles</a>
 				</div>
 
-				{#if rawMode}
+				{#if panelMode}
+					<SettingsPanel
+						bind:values={draft as Values}
+						baseline={defaults as Values}
+						mode="document"
+						scope={fragScope}
+						maxHeight="28rem"
+					/>
+				{:else if rawMode}
 					<Textarea
 						label="Fragment JSON"
 						rows={16}
