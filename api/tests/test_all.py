@@ -85,8 +85,9 @@ def test_endpoints_and_send(client, settings):
     assert client.post(f"/api/jobs/{jid}/send").status_code == 409  # no key yet
     r = client.put("/api/printers/ender5", json={"api_key": "SECRET"})
     assert r.json()["has_api_key"] and "SECRET" not in r.text
-    import sqlite3
-    raw = sqlite3.connect(settings.data_dir / "uckslice.db").execute("select api_key_enc from printer_cfg").fetchone()[0]
+    import psycopg
+    with psycopg.connect(settings.database_url) as raw_conn:
+        raw = raw_conn.execute("select api_key_enc from printer_cfg").fetchone()[0]
     assert "SECRET" not in raw
     with respx.mock:
         route = respx.post("http://ender5/api/files/local").mock(return_value=httpx.Response(201, json={}))
@@ -218,3 +219,19 @@ def test_gcode_not_ready_and_resend_failed(client):
     assert "missing profile" in client.get(f"/api/jobs/{jid}/log").json()["error"]
     assert client.get("/api/jobs/9999/gcode").status_code == 404
     assert client.delete(f"/api/jobs/{jid}").status_code == 204
+
+
+def test_db_wrapper_and_migrations(settings):
+    from uckslice.db import DB
+    db = DB(settings.database_url)
+    db.migrate()  # idempotent
+    assert [r["version"] for r in db.all("SELECT version FROM schema_migrations")] == ["0001_initial"]
+    jid = db.insert("INSERT INTO jobs(printer,status) VALUES(%s,'queued') RETURNING id", ("a",))
+    row = db.one("SELECT * FROM jobs WHERE id=%s", (jid,))
+    assert row["sent"] is False and len(row["created_at"]) == 19 and row["finished_at"] is None
+    with pytest.raises(RuntimeError):
+        with db.transaction() as tx:
+            tx.execute("UPDATE jobs SET status='x' WHERE id=%s", (jid,))
+            raise RuntimeError
+    assert db.one("SELECT status FROM jobs WHERE id=%s", (jid,))["status"] == "queued"
+    db.close()

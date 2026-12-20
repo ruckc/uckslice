@@ -55,12 +55,36 @@ services:
       # - CAMERA_V4L2_OPTIONS=-r 1280x720 -f 15 -m MJPEG
     networks:
       - octoprint
+  postgres:
+    image: postgres:17-alpine
+    container_name: uckslice-postgres
+    restart: unless-stopped
+    profiles:
+      - uckslice
+    environment:
+      - POSTGRES_USER=uckslice
+      - POSTGRES_DB=uckslice
+      - POSTGRES_PASSWORD=${UCKSLICE_PG_PASSWORD:?set in /home/ruckc/.env}
+    volumes:
+      - uckslice-pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U uckslice -d uckslice"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - uckslice  # internal only; not published, not on octoprint/public
   uckslice-api:
     image: ghcr.io/ruckc/uckslice-api:latest
     container_name: uckslice-api
     restart: unless-stopped
     profiles:
       - uckslice
+    environment:
+      - UCKSLICE_DATABASE_URL=postgresql://uckslice:${UCKSLICE_PG_PASSWORD:?set in /home/ruckc/.env}@postgres:5432/uckslice
+    depends_on:
+      postgres:
+        condition: service_healthy
     volumes:
       - uckslice-data:/data
     networks:
@@ -96,6 +120,7 @@ volumes:
   ender5:
   a350:
   uckslice-data:
+  uckslice-pg:
 
 networks:
   public:

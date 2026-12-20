@@ -17,7 +17,7 @@ class JobQueue:
     def start(self):
         # re-queue work interrupted by a restart
         for r in self.db.all("SELECT id FROM jobs WHERE status IN ('queued','slicing') ORDER BY id"):
-            self.db.execute("UPDATE jobs SET status='queued' WHERE id=?", (r["id"],))
+            self.db.execute("UPDATE jobs SET status='queued' WHERE id=%s", (r["id"],))
             self.q.put(r["id"])
         self.thread.start()
 
@@ -36,13 +36,13 @@ class JobQueue:
                 self._fail(jid, f"internal error: {e}")
 
     def _fail(self, jid, msg):
-        self.db.execute("UPDATE jobs SET status='failed', error=?, finished_at=CURRENT_TIMESTAMP WHERE id=?", (msg, jid))
+        self.db.execute("UPDATE jobs SET status='failed', error=%s, finished_at=now() WHERE id=%s", (msg, jid))
 
     def _process(self, jid: int):
-        job = self.db.one("SELECT * FROM jobs WHERE id=?", (jid,))
+        job = self.db.one("SELECT * FROM jobs WHERE id=%s", (jid,))
         if not job:
             return
-        self.db.execute("UPDATE jobs SET status='slicing' WHERE id=?", (jid,))
+        self.db.execute("UPDATE jobs SET status='slicing' WHERE id=%s", (jid,))
         try:
             prof = self.profiles.resolve(job["printer"], job["nozzle"], job["filament"], bool(job["brick_layers"]))
         except ProfileError as e:
@@ -53,5 +53,5 @@ class JobQueue:
             res = self.engine.slice(req)
         except SliceError as e:
             return self._fail(jid, str(e))
-        self.db.execute("UPDATE jobs SET status='done', gcode_path=?, log=?, finished_at=CURRENT_TIMESTAMP WHERE id=?",
+        self.db.execute("UPDATE jobs SET status='done', gcode_path=%s, log=%s, finished_at=now() WHERE id=%s",
                         (str(res.gcode_path), res.log[-5000:], jid))

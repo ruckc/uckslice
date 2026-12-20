@@ -42,7 +42,7 @@ def create_app(settings: Settings | None = None, engine: EngineAdapter | None = 
     async def lifespan(app: FastAPI):
         s.data_dir.mkdir(parents=True, exist_ok=True)
         app.state.s = s
-        app.state.db = DB(s.data_dir / "uckslice.db")
+        app.state.db = DB(s.database_url)
         app.state.box = SecretBox(s.secret_key, s.secret_file)
         app.state.printers = {p["id"]: p for p in yaml.safe_load(s.printers_file.read_text())["printers"]}
         app.state.profiles = ProfileStore(s.profiles_dir, s.profiles_override_dir)
@@ -52,12 +52,13 @@ def create_app(settings: Settings | None = None, engine: EngineAdapter | None = 
         app.state.queue.start()
         yield
         app.state.queue.stop()
+        app.state.db.close()
 
     app = FastAPI(title="uckslice", lifespan=lifespan)
 
     def printer_view(st, pid):
         p = st.printers[pid]
-        cfg = st.db.one("SELECT * FROM printer_cfg WHERE id=?", (pid,)) or {}
+        cfg = st.db.one("SELECT * FROM printer_cfg WHERE id=%s", (pid,)) or {}
         return {"id": pid, "name": p["name"], "bed": p["bed"], "nozzles": p.get("nozzles", []),
                 "octoprint_url": cfg.get("octoprint_url") or p.get("octoprint_url"),
                 "public_path": p.get("public_path"),  # browser link to the OctoPrint UI (via the reverse proxy)
@@ -80,10 +81,10 @@ def create_app(settings: Settings | None = None, engine: EngineAdapter | None = 
     @app.put("/api/printers/{pid}")
     def update_printer(body: PrinterUpdate, request: Request, pid: str = Depends(get_printer)):
         st = request.app.state
-        cur = st.db.one("SELECT * FROM printer_cfg WHERE id=?", (pid,)) or {}
+        cur = st.db.one("SELECT * FROM printer_cfg WHERE id=%s", (pid,)) or {}
         url = body.octoprint_url if body.octoprint_url is not None else cur.get("octoprint_url")
         enc = st.box.encrypt(body.api_key) if body.api_key else cur.get("api_key_enc")
-        st.db.execute("INSERT INTO printer_cfg(id,octoprint_url,api_key_enc) VALUES(?,?,?) "
+        st.db.execute("INSERT INTO printer_cfg(id,octoprint_url,api_key_enc) VALUES(%s,%s,%s) "
                       "ON CONFLICT(id) DO UPDATE SET octoprint_url=excluded.octoprint_url, "
                       "api_key_enc=excluded.api_key_enc", (pid, url, enc))
         return printer_view(st, pid)
@@ -127,21 +128,20 @@ def create_app(settings: Settings | None = None, engine: EngineAdapter | None = 
         if printer not in st.printers:
             raise HTTPException(422, "unknown printer")
         name = Path(model.filename or "model.stl").name
-        cur = st.db.execute("INSERT INTO jobs(printer,nozzle,filament,brick_layers,model_name,status) "
-                            "VALUES(?,?,?,?,?, 'queued')", (printer, nozzle, filament, int(brick_layers), name))
-        jid = cur.lastrowid
+        jid = st.db.insert("INSERT INTO jobs(printer,nozzle,filament,brick_layers,model_name,status) "
+                           "VALUES(%s,%s,%s,%s,%s,'queued') RETURNING id", (printer, nozzle, filament, brick_layers, name))
         d = st.s.data_dir / "jobs" / str(jid)
         d.mkdir(parents=True, exist_ok=True)
         mp = d / name
         with open(mp, "wb") as f:
             while chunk := model.file.read(1 << 20):
                 f.write(chunk)
-        st.db.execute("UPDATE jobs SET model_path=? WHERE id=?", (str(mp), jid))
+        st.db.execute("UPDATE jobs SET model_path=%s WHERE id=%s", (str(mp), jid))
         st.queue.submit(jid)
         return job_view(st, jid)
 
     def job_view(st, jid):
-        j = st.db.one("SELECT * FROM jobs WHERE id=?", (jid,))
+        j = st.db.one("SELECT * FROM jobs WHERE id=%s", (jid,))
         if not j:
             raise HTTPException(404, "no such job")
         for k in ("model_path", "gcode_path"):
@@ -163,7 +163,7 @@ def create_app(settings: Settings | None = None, engine: EngineAdapter | None = 
         """Upload a finished job's G-code to a printer's OctoPrint: select=true, print=false ALWAYS."""
         if j["status"] != "done" or not j["gcode_path"] or not Path(j["gcode_path"]).is_file():
             raise HTTPException(409, f"job is {j['status']}, not done")
-        cfg = st.db.one("SELECT * FROM printer_cfg WHERE id=?", (pid,)) or {}
+        cfg = st.db.one("SELECT * FROM printer_cfg WHERE id=%s", (pid,)) or {}
         url = cfg.get("octoprint_url") or st.printers[pid].get("octoprint_url")
         if not cfg.get("api_key_enc") or not url:
             raise HTTPException(409, "printer has no OctoPrint URL/API key configured")
@@ -172,10 +172,10 @@ def create_app(settings: Settings | None = None, engine: EngineAdapter | None = 
             octoprint.upload_gcode(url, key, Path(j["gcode_path"]), Path(j["model_name"]).stem + ".gcode")
         except octoprint.OctoPrintError as e:
             raise HTTPException(502, str(e))
-        st.db.execute("UPDATE jobs SET sent=1 WHERE id=?", (j["id"],))
+        st.db.execute("UPDATE jobs SET sent=TRUE WHERE id=%s", (j["id"],))
 
     def raw_job(st, jid):
-        j = st.db.one("SELECT * FROM jobs WHERE id=?", (jid,))
+        j = st.db.one("SELECT * FROM jobs WHERE id=%s", (jid,))
         if not j:
             raise HTTPException(404, "no such job")
         return j
@@ -219,7 +219,7 @@ def create_app(settings: Settings | None = None, engine: EngineAdapter | None = 
         j = raw_job(st, jid)
         if j["status"] == "slicing":
             raise HTTPException(409, "job is slicing; wait for it to finish")
-        st.db.execute("DELETE FROM jobs WHERE id=?", (jid,))  # a queued job is skipped by the worker
+        st.db.execute("DELETE FROM jobs WHERE id=%s", (jid,))  # a queued job is skipped by the worker
         shutil.rmtree(st.s.data_dir / "jobs" / str(jid), ignore_errors=True)
 
     return app
