@@ -11,6 +11,7 @@ Merge: shallow-key override where later layers win; nested dicts are deep-merged
 Resolved result: machine = printer + nozzle, process, filament -> three dicts that the
 engine adapter writes out and passes to the slicer.
 """
+import importlib.util
 import json
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -59,19 +60,38 @@ class ProfileStore:
     def __init__(self, root: Path):
         self.root = Path(root)
 
+    def _composer(self):
+        """Use profiles/compose.py (the real layered profile set) when present."""
+        path = self.root / "compose.py"
+        if not path.exists():
+            return None
+        spec = importlib.util.spec_from_file_location("uckslice_compose", path)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod
+
     def _ids(self, kind: str) -> list[str]:
         d = self.root / kind
         return sorted(p.stem for p in d.glob("*.json")) if d.is_dir() else []
 
     def listing(self) -> dict:
+        c = self._composer()
+        if c:
+            return {"printers": list(c.PRINTERS), "nozzles": list(c.NOZZLES), "filaments": list(c.FILAMENTS)}
         return {
             "printers": self._ids("printer"),
             "nozzles": sorted({i.split("__")[-1] for i in self._ids("nozzle")}),
             "filaments": self._ids("filament"),
         }
 
-    def resolve(self, printer: str, nozzle: str, filament: str) -> ResolvedProfile:
+    def resolve(self, printer: str, nozzle: str, filament: str, brick: bool = False) -> ResolvedProfile:
         printer, nozzle, filament = _safe(printer), _safe(nozzle), _safe(filament)
+        c = self._composer()
+        if c:
+            if printer not in c.PRINTERS or nozzle not in c.NOZZLES or filament not in c.FILAMENTS:
+                raise ProfileError(f"unknown profile combination {printer}/{nozzle}/{filament}")
+            r = c.compose(printer, nozzle, filament, brick)
+            return ResolvedProfile(r["machine"], r["process"], r["filament"], printer, nozzle, filament)
         r = self.root
         machine = _load(r / "printer" / f"{printer}.json")
         generic = r / "nozzle" / f"{nozzle}.json"
@@ -87,4 +107,6 @@ class ProfileStore:
             proc_path = r / "process" / "default.json"
         process = _load(proc_path) if proc_path.exists() else {}
         fil = _load(r / "filament" / f"{filament}.json")
+        if brick:
+            process = {**process, "staggered_perimeters": "1"}
         return ResolvedProfile(machine, process, fil, printer, nozzle, filament)

@@ -26,11 +26,11 @@ def test_orca_overrides_temp_copy(settings, tmp_path, monkeypatch):
     monkeypatch.setenv("FAKE_ORCA_LOG", str(log))
     prof = ProfileStore(settings.profiles_dir).resolve("ender5", "0.4", "pla")
     model = tmp_path / "m.stl"; model.write_text("x")
-    res = OrcaAdapter(settings.orca_bin).slice(SliceRequest(model, tmp_path / "out", prof, {"brick_layers": "1"}))
+    res = OrcaAdapter(settings.orca_bin).slice(SliceRequest(model, tmp_path / "out", prof, {"staggered_perimeters": "1"}))
     assert res.gcode_path.exists()
     rec = json.loads(log.read_text())
-    assert any(d.get("brick_layers") == "1" for d in rec["loaded"])
-    assert "brick_layers" not in prof.process  # original untouched
+    assert any(d.get("staggered_perimeters") == "1" for d in rec["loaded"])
+    assert "staggered_perimeters" not in prof.process  # original untouched
     assert not any(a for a in rec["argv"] if "uckslice-prof" in a and __import__("os").path.exists(a))  # temp removed
 
 
@@ -104,3 +104,14 @@ def test_failed_job(client, monkeypatch):
 def test_secretbox_file(tmp_path):
     a = SecretBox(None, tmp_path / "k"); b = SecretBox(None, tmp_path / "k")
     assert b.decrypt(a.encrypt("x")) == "x"
+
+
+def test_real_profiles_compose_brick():
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[2] / "profiles"
+    store = ProfileStore(root)
+    assert "ender5" in store.listing()["printers"]
+    off = store.resolve("ender5", "0.4", "pla", False)
+    on = store.resolve("ender5", "0.4", "pla", True)
+    assert on.process.get("staggered_perimeters") in (True, "1", 1)
+    assert not off.process.get("staggered_perimeters")

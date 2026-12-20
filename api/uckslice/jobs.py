@@ -44,10 +44,10 @@ class JobQueue:
             return
         self.db.execute("UPDATE jobs SET status='slicing' WHERE id=?", (jid,))
         try:
-            prof = self.profiles.resolve(job["printer"], job["nozzle"], job["filament"])
+            prof = self.profiles.resolve(job["printer"], job["nozzle"], job["filament"], bool(job["brick_layers"]))
         except ProfileError as e:
             return self._fail(jid, str(e))
-        overrides = {"brick_layers": "1"} if job["brick_layers"] else {}
+        overrides = {}
         req = SliceRequest(Path(job["model_path"]), self.data_dir / "jobs" / str(jid) / "out", prof, overrides)
         try:
             res = self.engine.slice(req)
