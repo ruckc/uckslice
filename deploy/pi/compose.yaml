@@ -147,5 +147,14 @@ configs:
         listen 80;
         client_max_body_size 200m;
         location /api/ { proxy_pass http://uckslice-api:8000; proxy_read_timeout 600s; }
+        # MCP (Streamable HTTP, bearer-token auth in the api). No buffering so SSE streams work.
+        location /mcp {
+          proxy_pass http://uckslice-api:8000;
+          proxy_http_version 1.1;
+          proxy_set_header Host $$host;
+          proxy_buffering off;
+          proxy_cache off;
+          proxy_read_timeout 3600s;
+        }
         location / { proxy_pass http://uckslice-web:3000; proxy_set_header Host $$host; }
       }

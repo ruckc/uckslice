@@ -14,6 +14,7 @@ from .db import DB
 from .engine.base import EngineAdapter
 from .engine.orca import OrcaAdapter
 from .jobs import JobQueue
+from .mcp import mount_mcp
 from .profile_editor import EditorError, ProfileEditor
 from .profiles import ProfileStore
 
@@ -222,6 +223,7 @@ def create_app(settings: Settings | None = None, engine: EngineAdapter | None = 
         st.db.execute("DELETE FROM jobs WHERE id=?", (jid,))  # a queued job is skipped by the worker
         shutil.rmtree(st.s.data_dir / "jobs" / str(jid), ignore_errors=True)
 
+    app.state.mcp = mount_mcp(app)  # /mcp (bearer-gated MCP server) + /api/tokens
     return app
 
 
