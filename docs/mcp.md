@@ -7,18 +7,10 @@ endpoint sits behind a proxy and requires a bearer token.
 
 ## Auth
 
-Bearer tokens. Only SHA-256 hashes are stored in SQLite (`api_tokens`); the secret is returned once at creation.
-
-```
-curl -X POST http://pi/api/tokens -H 'Content-Type: application/json' -d '{"name":"claude-desktop"}'
-# -> {"id":1,"name":"claude-desktop","prefix":"uck_abcd","token":"uck_..."}   (save it now)
-curl http://pi/api/tokens                 # list (no secrets)
-curl -X DELETE http://pi/api/tokens/1     # revoke
-```
-
-`/mcp` without a valid `Authorization: Bearer <token>` returns 401. `/api/tokens` is as open as the rest of `/api`
-unless `UCKSLICE_ADMIN_TOKEN` is set, in which case managing tokens requires that value as a bearer token
-(recommended once the service is internet-facing).
+See [auth.md](auth.md). `/mcp` is an OAuth 2.1 protected resource: interactive clients discover the authorization
+server from the 401 challenge, register dynamically, and sign in through uckslice (which delegates to Google or another
+OIDC provider). Per-tool scopes `uckslice.read|slice|print` are enforced. Static `uck_...` bearer tokens remain for
+automation; create them (optionally with a scope subset) on the MCP tokens page while logged in.
 
 ## Tools
 

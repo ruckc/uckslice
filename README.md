@@ -88,7 +88,9 @@ docker compose $P up -d uckslice-api uckslice-web uckslice
 docker compose $P up -d --no-build --force-recreate --no-deps reverse-proxy
 ```
 
-Then open `http://192.168.23.78/` and set each printer's OctoPrint API key
+**Authentication is mandatory** and the api will not start without it: set `UCKSLICE_PUBLIC_URL` (https, a public
+domain name), `UCKSLICE_SESSION_SECRET` and at least one OIDC provider (Google first) in the compose `.env`; see
+[docs/auth.md](docs/auth.md). Then open `UCKSLICE_PUBLIC_URL`, sign in, and set each printer's OctoPrint API key
 (`PUT /api/printers/{id}`); keys are stored encrypted.
 
 ## Brick layers

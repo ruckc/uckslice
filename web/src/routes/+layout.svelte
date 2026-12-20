@@ -3,12 +3,30 @@
 	import { AppShell, Button, NavList, Toaster } from '@ruckc/truss-ui';
 	import { page } from '$app/state';
 	import { onMount } from 'svelte';
+	import { logout, me, type AuthUser } from '../lib/auth';
 	import { canInstall, initInstallPrompt, onInstallChange, promptInstall } from '../lib/pwa';
 
 	let { children } = $props();
 	const path = $derived(page.url.pathname);
 	let octoprints = $state<{ label: string; href: string }[]>([]);
 	let installable = $state(false);
+	let user = $state<AuthUser | null>(null);
+	onMount(async () => {
+		user = await me(); // 401 -> installAuthFetch redirects to /auth/login
+	});
+	const shellUser = $derived(
+		user
+			? {
+					name: user.name ?? user.email ?? user.sub,
+					email: user.email ?? `${user.provider}:${user.sub}`,
+					avatarUrl: user.picture
+				}
+			: null
+	);
+	const accountItems = [
+		{ label: 'MCP tokens', href: '/settings/tokens' },
+		{ label: 'Notifications', href: '/settings/notifications' }
+	];
 	onMount(() => {
 		initInstallPrompt();
 		installable = canInstall();
@@ -31,15 +49,25 @@
 		{ label: 'Slice', href: '/', current: path === '/' },
 		{ label: 'Jobs', href: '/jobs', current: path.startsWith('/jobs') },
 		{ label: 'Profiles', href: '/profiles', current: path.startsWith('/profiles') },
+		{ label: 'MCP tokens', href: '/settings/tokens', current: path.startsWith('/settings/tokens') },
 		{
 			label: 'Notifications',
 			href: '/settings/notifications',
-			current: path.startsWith('/settings')
+			current: path.startsWith('/settings/notifications')
 		}
 	]);
 </script>
 
-<AppShell name="uckslice" currentPath={path} brandHref="/" persistPrefs={false}>
+<AppShell
+	name="uckslice"
+	currentPath={path}
+	brandHref="/"
+	persistPrefs={false}
+	user={shellUser}
+	{accountItems}
+	onsignout={logout}
+	labels={{ signOut: 'Log out' }}
+>
 	{#snippet sidebar()}
 		<NavList label="Main" orientation="vertical" {items} />
 		{#if octoItems.length}

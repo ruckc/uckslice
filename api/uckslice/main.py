@@ -7,7 +7,7 @@ from fastapi.responses import FileResponse
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from pydantic import BaseModel
 
-from . import notify, octoprint, push
+from . import auth, notify, octoprint, push
 from .config import Settings
 from .crypto import SecretBox
 from .db import DB
@@ -37,7 +37,8 @@ class ResendRequest(BaseModel):
     printer: str
 
 
-def create_app(settings: Settings | None = None, engine: EngineAdapter | None = None) -> FastAPI:
+def create_app(settings: Settings | None = None, engine: EngineAdapter | None = None,
+               auth_config: auth.AuthConfig | None = None) -> FastAPI:
     s = settings or Settings.from_env()
 
     @asynccontextmanager
@@ -234,6 +235,7 @@ def create_app(settings: Settings | None = None, engine: EngineAdapter | None = 
         st.db.execute("DELETE FROM jobs WHERE id=?", (jid,))  # a queued job is skipped by the worker
         shutil.rmtree(st.s.data_dir / "jobs" / str(jid), ignore_errors=True)
 
+    auth.install(app, auth_config)  # refuses to start unless OIDC is fully configured (docs/auth.md)
     app.state.mcp = mount_mcp(app)  # /mcp (bearer-gated MCP server) + /api/tokens
     return app
 

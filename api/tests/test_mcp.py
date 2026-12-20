@@ -31,8 +31,15 @@ def app(settings):
         yield a
 
 
-def call(app, name, **args):
-    r = asyncio.run(app.state.mcp.call_tool(name, args))
+def call(app, name, scopes=("uckslice.read", "uckslice.slice", "uckslice.print"), **args):
+    from mcp.server.auth.middleware.auth_context import auth_context_var
+    from mcp.server.auth.middleware.bearer_auth import AuthenticatedUser
+    from mcp.server.auth.provider import AccessToken
+
+    async def run():
+        auth_context_var.set(AuthenticatedUser(AccessToken(token="t", client_id="test", scopes=list(scopes))))
+        return await app.state.mcp.call_tool(name, args)
+    r = asyncio.run(run())
     sc = getattr(r, "structured_content", None)
     if sc is None:
         sc = json.loads(r.content[0].text)

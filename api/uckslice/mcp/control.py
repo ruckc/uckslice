@@ -7,6 +7,8 @@ from pathlib import Path
 from typing import Literal
 
 from .. import notify, readiness
+from ..auth import identity
+from ..auth.mcp_scopes import current_principal
 from ..octoprint import OctoPrintError
 from .common import Deps, ann, control_for, require_confirm
 
@@ -87,6 +89,8 @@ def register(mcp, deps: Deps) -> None:
         if printer not in st.printers:
             raise ToolError(f"unknown printer {printer!r}; known: {sorted(st.printers)}")
         req = readiness.create_request(printer, action, message, st.db)
+        who, email = current_principal()
+        identity.record_operator_requester(st.db, req['id'], who, email)
         name = st.printers[printer]["name"]
         notify.notify("operator_action_requested", {"title": f"{name}: {action.replace('_', ' ')}",
                                                     "body": message, "url": "/", "tag": f"operator-{req['id']}"})
