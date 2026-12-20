@@ -5,6 +5,7 @@ export type PrinterInfo = {
 	name: string;
 	nozzles: string[];
 	public_path?: string | null;
+	public_url?: string | null;
 	has_api_key: boolean;
 };
 export type PrinterStatus =

@@ -41,10 +41,10 @@
 		try {
 			const res = await fetch('/api/printers');
 			if (!res.ok) return;
-			const list = (await res.json()) as { name: string; public_path?: string | null }[];
+			const list = (await res.json()) as { name: string; public_path?: string | null; public_url?: string | null }[];
 			octoprints = list
-				.filter((p) => p.public_path)
-				.map((p) => ({ label: p.name, href: `${p.public_path}/` }));
+				.filter((p) => p.public_url || p.public_path)
+				.map((p) => ({ label: p.name, href: p.public_url ?? `${p.public_path}/` }));
 		} catch {
 			/* backend unreachable: no links */
 		}

@@ -101,8 +101,8 @@
 			<Badge intent={ready ? 'success' : 'warning'} data-testid="readiness-badge">
 				{ready ? 'Ready' : 'Needs reset'}
 			</Badge>
-			{#if printer.public_path}
-				<a class="octo" href={`${printer.public_path}/`} target="_blank" rel="noopener">
+			{#if printer.public_url || printer.public_path}
+				<a class="octo" href={printer.public_url ?? `${printer.public_path}/`} target="_blank" rel="noopener">
 					OctoPrint ↗
 				</a>
 			{/if}

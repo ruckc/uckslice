@@ -7,6 +7,8 @@ A derived profile is `{id, name, description, printer, nozzle, filament, brick_l
 Stored as <override dir>/derived/<id>.json (default data_dir/profiles/derived); baked-in profiles are never modified.
 Chains are allowed up to MAX_DEPTH profiles (self + ancestors) and cycles are rejected.
 """
+from __future__ import annotations
+
 import json
 import re
 import threading
