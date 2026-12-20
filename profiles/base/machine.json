@@ -10,6 +10,7 @@
     "#FCE94F"
   ],
   "use_relative_e_distances": "1",
+  "layer_change_gcode": "G92 E0",
   "nozzle_type": [
     "undefine"
   ],
@@ -45,7 +46,6 @@
   ],
   "change_filament_gcode": "M600",
   "machine_pause_gcode": "M601",
-  "layer_change_gcode": "",
   "before_layer_change_gcode": "",
   "support_chamber_temp_control": "0",
   "support_air_filtration": "0",

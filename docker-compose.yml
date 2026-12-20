@@ -1,0 +1,24 @@
+# uckslice on the Pi:  docker compose pull && docker compose up -d
+# UI is at http://<host>:${UCKSLICE_PORT:-8088}. OctoPrint stays where it is (host :80 /a350, /ender5).
+name: uckslice
+services:
+  api:
+    image: ghcr.io/ruckc/uckslice-api:${TAG:-latest}
+    restart: unless-stopped
+    volumes: [data:/data]
+    environment:
+      ORCA_XVFB: "0"
+      # Reach OctoPrint behind the host's reverse proxy; printers.yaml URLs use the host IP.
+    extra_hosts: ["host.docker.internal:host-gateway"]
+  web:
+    image: ghcr.io/ruckc/uckslice-web:${TAG:-latest}
+    restart: unless-stopped
+    environment: { ORIGIN: "http://${UCKSLICE_HOST:-192.168.23.78}:${UCKSLICE_PORT:-8088}", BODY_SIZE_LIMIT: "200M" }
+  proxy:
+    image: nginx:alpine
+    restart: unless-stopped
+    ports: ["${UCKSLICE_PORT:-8088}:80"]
+    volumes: ["./deploy/nginx.conf:/etc/nginx/conf.d/default.conf:ro"]
+    depends_on: [api, web]
+volumes:
+  data:

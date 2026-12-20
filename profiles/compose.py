@@ -42,7 +42,7 @@ def compose(printer, nozzle, filament, brick=False):
     m, mm = merge(load("base", "machine.json"), load("printers", printer, "machine.json"), load("nozzles", nozzle, "machine.json"))
     pname = m.pop("name")
     mname = f"{pname} {nozzle} nozzle"
-    m.update(type="machine", name=mname, from_="User")
+    m.update(type="machine", name=mname, from_="user")
     m["from"] = m.pop("from_"); m["instantiation"] = "true"; m["inherits"] = ""
     m["printer_settings_id"] = mname
 
@@ -51,14 +51,14 @@ def compose(printer, nozzle, filament, brick=False):
         layers.append(load("overlays", "brick_layers.json"))
     p, pm = merge(*layers)
     pn = f"{pname} {nozzle} nozzle{' brick' if brick else ''} process"
-    p.update({"type": "process", "name": pn, "from": "User", "instantiation": "true", "inherits": "",
-              "compatible_printers": [mname], "print_settings_id": pn})
+    p.update({"type": "process", "name": pn, "from": "user", "instantiation": "true", "inherits": "",
+              "compatible_printers": [""], "print_settings_id": pn})
 
     f, fm = merge(load("base", "filament.json"), load("filaments", f"{filament}.json"),
                   load("printers", printer, "filaments", f"{filament}.json"))
     fn = f"{filament.upper()} @{pname} {nozzle}"
-    f.update({"type": "filament", "name": fn, "from": "User", "instantiation": "true", "inherits": "",
-              "compatible_printers": [mname], "filament_settings_id": [fn]})
+    f.update({"type": "filament", "name": fn, "from": "user", "instantiation": "true", "inherits": "",
+              "compatible_printers": [""], "filament_settings_id": [fn]})
     meta = {"machine": mm, "process": pm, "filament": fm, "printer": printer, "nozzle": nozzle, "filament_id": filament, "brick": brick}
     return {"machine": m, "process": p, "filament": f, "meta": meta}
 
