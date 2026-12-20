@@ -158,6 +158,7 @@ class UckOAuthProvider:
 
     # ---- authorization (login + consent happen in /auth/consent) ----
     async def authorize(self, client: OAuthClientInformationFull, params: AuthorizationParams) -> str:
+        log.info("oauth authorize: client_id=%s redirect_uri=%s", client.client_id, params.redirect_uri)  # no codes/tokens
         if params.resource and params.resource.rstrip("/") != self.cfg.mcp_resource:
             raise AuthorizeError("invalid_target", f"resource must be {self.cfg.mcp_resource}")
         scopes = [s for s in (params.scopes or list(ALL_SCOPES))]
