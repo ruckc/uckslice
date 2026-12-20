@@ -1,9 +1,94 @@
 # uckslice
 
-Web-based slicer for two printers (Ender 5 + Microswiss NG DD / SKR Mini E3 v3 + CR Touch; Snapmaker 2.0 A350)
-with brick-layer slicing, pushing sliced G-code to OctoPrint via per-user API keys.
+Web-based slicer for two printers, with brick-layer slicing, that sends sliced G-code straight
+to their OctoPrint servers (upload and select, never auto-start).
 
-- Engine: OrcaSlicer CLI (pinned build with native brick layers), pluggable engine interface
-- UI: SvelteKit 3 + @ruckc/truss-ui
-- Deploy: docker compose on 192.168.23.78 (arm64). OctoPrint at /a350 and /ender5
-- Work is tracked in GitHub issues.
+| Printer | Firmware | Bed (mm) | OctoPrint |
+|---|---|---|---|
+| Creality Ender 5, Microswiss NG direct drive, SKR Mini E3 v3 + CR Touch | Marlin 2 | 230 x 225 x 300 | `/ender5` |
+| Snapmaker 2.0 A350 | Marlin-based | 320 x 350 x 325 | `/a350` |
+
+## Architecture
+
+```mermaid
+flowchart LR
+  user([Browser])
+  subgraph pi["Raspberry Pi 192.168.23.78 (arm64, Docker)"]
+    rprox["rprox reverse proxy :80<br/>longest-prefix routing"]
+    subgraph uck["uckslice (compose project)"]
+      front["uckslice (nginx)<br/>/ to web, /api to api"]
+      web["web<br/>SvelteKit 3 + truss-ui<br/>plate view, G-code preview,<br/>profile editor, job queue"]
+      api["api (FastAPI)<br/>job queue, profile compose,<br/>encrypted OctoPrint keys"]
+      orca["OrcaSlicer CLI (PR 8181)<br/>staggered_perimeters = brick layers"]
+      data[("/data volume<br/>SQLite, jobs, G-code,<br/>profile overrides")]
+      profiles[["profiles/<br/>printer x nozzle x filament<br/>+ brick overlay"]]
+    end
+    subgraph octo["existing OctoPrint stack"]
+      e5["ender5 OctoPrint"]
+      a350["a350 OctoPrint"]
+    end
+  end
+  ender["Ender 5"]
+  snap["Snapmaker A350"]
+
+  user -->|"/ (uckslice)"| rprox
+  user -.->|"/ender5, /a350 (links in the UI nav)"| rprox
+  rprox -->|"/"| front
+  rprox -->|"/ender5"| e5
+  rprox -->|"/a350"| a350
+  front --> web
+  front -->|"/api"| api
+  api --> orca
+  api --- data
+  api --- profiles
+  api ==>|"POST /api/files/local<br/>select=true, print=false<br/>X-Api-Key per printer"| e5
+  api ==>|"same"| a350
+  e5 --- ender
+  a350 --- snap
+```
+
+**Flow:** pick a printer, nozzle (0.2/0.4/0.6/0.8) and filament, place the model on the plate,
+optionally enable brick layers, and slice. The API composes the layered profile, runs the
+OrcaSlicer CLI, and stores the G-code. Review it in the layer preview, then send it. The API
+uploads it to that printer's OctoPrint and selects it; you start the print on OctoPrint.
+The UI nav links to both OctoPrint instances.
+
+## Repository layout
+
+| Path | What |
+|---|---|
+| `web/` | SvelteKit 3 UI with `@ruckc/truss-ui` |
+| `api/` | FastAPI backend, Orca engine adapter, OctoPrint client, tests |
+| `profiles/` | Layered printer, nozzle and filament profiles; `compose.py`, `validate.py` |
+| `engine/orca/` | Multi-stage Dockerfile that builds OrcaSlicer with brick layers; test slice script |
+| `deploy/` | nginx front config and the rprox route |
+| `.github/workflows/` | `orca-engine` (rebuilt only when the Orca pin changes) and `app-images` |
+
+## Images
+
+Built by GitHub Actions, multi-arch (amd64 and arm64), published publicly to ghcr.io:
+`ghcr.io/ruckc/uckslice-orca` (engine, built natively per architecture),
+`ghcr.io/ruckc/uckslice-api` (on top of the engine image) and `ghcr.io/ruckc/uckslice-web`.
+
+## Deploy (Pi, root path behind rprox)
+
+1. Add the route in `deploy/rprox-route.toml` to the rprox config in `/home/ruckc/compose.yaml`
+   and recreate `rprox`.
+2. In a new directory on the Pi with `docker-compose.yml` and `deploy/nginx.conf`:
+   `docker compose pull && docker compose up -d`.
+3. Open `http://192.168.23.78/`, then set each printer's OctoPrint API key
+   (`PUT /api/printers/{id}`); keys are stored encrypted.
+
+## Brick layers
+
+Uses OrcaSlicer's `staggered_perimeters` from the open upstream PR #8181, pinned in
+`engine/orca/Dockerfile` (with a small patch). It staggers perimeters only; infill is not
+staggered. The setting is experimental. A newer patent (ADDMAN, 2020) is contested, so the
+option is off by default.
+
+## Status
+
+Verified: the full API slice (upload, brick layers on, G-code out) in Docker on amd64, and
+multi-arch image builds. Not yet verified: deployment on the Pi, uploads to a real OctoPrint,
+the A350 profile, nozzles other than 0.4, and any real print. The Ender 5 probe offset in
+firmware is still a placeholder. Work is tracked in GitHub issues.

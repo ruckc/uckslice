@@ -4,10 +4,12 @@ printers:
   - id: ender5
     name: Creality Ender 5
     bed: {x: 230, y: 225, z: 300}
-    octoprint_url: http://192.168.23.78/ender5
+    octoprint_url: http://ender5  # docker-network address (skips the reverse proxy)
+    public_path: /ender5
     nozzles: ["0.4"]
   - id: a350
     name: Snapmaker 2.0 A350
     bed: {x: 320, y: 350, z: 325}
-    octoprint_url: http://192.168.23.78/a350
+    octoprint_url: http://a350
+    public_path: /a350
     nozzles: ["0.4"]

@@ -1,24 +1,31 @@
-# uckslice on the Pi:  docker compose pull && docker compose up -d
-# UI is at http://<host>:${UCKSLICE_PORT:-8088}. OctoPrint stays where it is (host :80 /a350, /ender5).
+# uckslice behind the Pi's existing reverse proxy (rprox), served at the ROOT path "/".
+#   docker compose pull && docker compose up -d
+# Joins the existing OctoPrint network so rprox can reach "uckslice" and the API can reach
+# the OctoPrint containers directly (http://ender5, http://a350). No host ports are published.
+# The matching rprox route is in deploy/rprox-route.toml (added to ~/compose.yaml by hand).
 name: uckslice
 services:
   api:
     image: ghcr.io/ruckc/uckslice-api:${TAG:-latest}
     restart: unless-stopped
     volumes: [data:/data]
-    environment:
-      ORCA_XVFB: "0"
-      # Reach OctoPrint behind the host's reverse proxy; printers.yaml URLs use the host IP.
-    extra_hosts: ["host.docker.internal:host-gateway"]
+    networks: [internal, octoprint]
   web:
     image: ghcr.io/ruckc/uckslice-web:${TAG:-latest}
     restart: unless-stopped
-    environment: { ORIGIN: "http://${UCKSLICE_HOST:-192.168.23.78}:${UCKSLICE_PORT:-8088}", BODY_SIZE_LIMIT: "200M" }
-  proxy:
+    environment:
+      BODY_SIZE_LIMIT: "200M"
+    networks: [internal]
+  uckslice:   # nginx front: / -> web, /api -> api. This is the name rprox points at.
     image: nginx:alpine
     restart: unless-stopped
-    ports: ["${UCKSLICE_PORT:-8088}:80"]
     volumes: ["./deploy/nginx.conf:/etc/nginx/conf.d/default.conf:ro"]
     depends_on: [api, web]
+    networks: [internal, octoprint]
 volumes:
   data:
+networks:
+  internal:
+  octoprint:
+    external: true
+    name: ruckc_octoprint   # compose project "ruckc" in /home/ruckc/compose.yaml

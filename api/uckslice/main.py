@@ -60,6 +60,7 @@ def create_app(settings: Settings | None = None, engine: EngineAdapter | None = 
         cfg = st.db.one("SELECT * FROM printer_cfg WHERE id=?", (pid,)) or {}
         return {"id": pid, "name": p["name"], "bed": p["bed"], "nozzles": p.get("nozzles", []),
                 "octoprint_url": cfg.get("octoprint_url") or p.get("octoprint_url"),
+                "public_path": p.get("public_path"),  # browser link to the OctoPrint UI (via the reverse proxy)
                 "has_api_key": bool(cfg.get("api_key_enc"))}
 
     def get_printer(request: Request, pid: str):

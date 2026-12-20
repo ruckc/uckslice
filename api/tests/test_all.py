@@ -89,7 +89,7 @@ def test_endpoints_and_send(client, settings):
     raw = sqlite3.connect(settings.data_dir / "uckslice.db").execute("select api_key_enc from printer_cfg").fetchone()[0]
     assert "SECRET" not in raw
     with respx.mock:
-        route = respx.post("http://192.168.23.78/ender5/api/files/local").mock(return_value=httpx.Response(201, json={}))
+        route = respx.post("http://ender5/api/files/local").mock(return_value=httpx.Response(201, json={}))
         assert client.post(f"/api/jobs/{jid}/send").json()["sent"] is True
         assert route.calls.last.request.headers["x-api-key"] == "SECRET"
 
@@ -194,13 +194,13 @@ def test_gcode_log_delete_resend(client, settings):
     client.put("/api/printers/a350", json={"api_key": "K2"})
     assert client.post(f"/api/jobs/{jid}/resend", json={"printer": "nope"}).status_code == 422
     with respx.mock:
-        route = respx.post("http://192.168.23.78/a350/api/files/local").mock(return_value=httpx.Response(201, json={}))
+        route = respx.post("http://a350/api/files/local").mock(return_value=httpx.Response(201, json={}))
         r = client.post(f"/api/jobs/{jid}/resend", json={"printer": "a350"})
         assert r.status_code == 200 and r.json()["sent"] is True
         body = route.calls.last.request.content.decode()
         assert route.calls.last.request.headers["x-api-key"] == "K2"
         assert 'name="select"\r\n\r\ntrue' in body and 'name="print"\r\n\r\nfalse' in body
-        respx.post("http://192.168.23.78/a350/api/files/local").mock(return_value=httpx.Response(500))
+        respx.post("http://a350/api/files/local").mock(return_value=httpx.Response(500))
         assert client.post(f"/api/jobs/{jid}/resend", json={"printer": "a350"}).status_code == 502
     assert client.delete(f"/api/jobs/{jid}").status_code == 204
     assert not (settings.data_dir / "jobs" / str(jid)).exists()

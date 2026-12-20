@@ -1,0 +1,9 @@
+# Add to the rprox `configs: rprox: content:` block in /home/ruckc/compose.yaml, next to the
+# /ender5 and /a350 routes. rprox picks the longest matching path prefix, so this "/" route is
+# a catch-all and does not shadow /ender5 or /a350.
+[[routes]]
+name = "uckslice"
+path = "/"
+strip_prefix = false
+preserve_host = true
+upstream = "http://uckslice:80"
