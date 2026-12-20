@@ -1,0 +1,16 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+# DEFAULT: Postgres is an enzarb "pgop" operator instance managed outside this repo.
+# The api reads the full connection URL from Secret `uckslice-secrets`, key UCKSLICE_DATABASE_URL
+# (e.g. postgresql://uckslice:<pw>@<pgop-host>:5432/uckslice?sslmode=require). See docs/deploy-enzarb.md.
+resources:
+  - ../../base
+patches:
+  - target: {kind: Deployment, name: uckslice-api}
+    patch: |-
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value:
+          name: UCKSLICE_DATABASE_URL
+          valueFrom:
+            secretKeyRef: {name: uckslice-secrets, key: UCKSLICE_DATABASE_URL}

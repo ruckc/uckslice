@@ -1,0 +1,81 @@
+# postgres:17-alpine has a passwd entry only for uid/gid 70 (initdb needs one), so this pod runs as 70, not 10001.
+# Still non-root, no escalation, all caps dropped, read-only root (writable: /tmp, /var/run/postgresql, the data PVC).
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: uckslice-db
+  labels: {app.kubernetes.io/name: uckslice-db}
+spec:
+  serviceName: uckslice-db
+  replicas: 1
+  selector:
+    matchLabels: {app.kubernetes.io/name: uckslice-db}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: uckslice-db}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 70
+        runAsGroup: 70
+        fsGroup: 70
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile: {type: RuntimeDefault}
+      terminationGracePeriodSeconds: 60
+      containers:
+        - name: postgres
+          image: postgres:17-alpine
+          ports:
+            - {name: pg, containerPort: 5432}
+          env:
+            - {name: POSTGRES_USER, value: uckslice}
+            - {name: POSTGRES_DB, value: uckslice}
+            - name: POSTGRES_PASSWORD
+              valueFrom: {secretKeyRef: {name: uckslice-secrets, key: UCKSLICE_PG_PASSWORD}}
+            - {name: PGDATA, value: /var/lib/postgresql/data/pgdata}   # subdir: the volume root holds lost+found
+          readinessProbe:
+            exec: {command: ["pg_isready", "-U", "uckslice", "-d", "uckslice"]}
+            periodSeconds: 10
+          livenessProbe:
+            exec: {command: ["pg_isready", "-U", "uckslice", "-d", "uckslice"]}
+            periodSeconds: 20
+            failureThreshold: 6
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {cpu: "1", memory: 1Gi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 70
+            runAsGroup: 70
+            capabilities: {drop: ["ALL"]}
+            seccompProfile: {type: RuntimeDefault}
+          volumeMounts:
+            - {name: pgdata, mountPath: /var/lib/postgresql/data}
+            - {name: tmp, mountPath: /tmp}
+            - {name: run, mountPath: /var/run/postgresql}
+      volumes:
+        - name: tmp
+          emptyDir: {sizeLimit: 256Mi}
+        - name: run
+          emptyDir: {sizeLimit: 16Mi}
+  volumeClaimTemplates:
+    - metadata:
+        name: pgdata
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: 10Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: uckslice-db
+spec:
+  clusterIP: None
+  selector: {app.kubernetes.io/name: uckslice-db}
+  ports:
+    - {name: pg, port: 5432, targetPort: pg}

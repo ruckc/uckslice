@@ -1,0 +1,59 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: uckslice-web
+  labels: {app.kubernetes.io/name: uckslice-web}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app.kubernetes.io/name: uckslice-web}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: uckslice-web}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: web
+          image: ghcr.io/ruckc/uckslice-web:latest
+          ports:
+            - {name: http, containerPort: 3000}
+          env:
+            - {name: BODY_SIZE_LIMIT, value: 200M}
+          readinessProbe:
+            httpGet: {path: /, port: http}
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket: {port: http}
+            periodSeconds: 20
+          resources:
+            requests: {cpu: 50m, memory: 96Mi}
+            limits: {cpu: 500m, memory: 256Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            capabilities:
+              drop: ["ALL"]
+            seccompProfile:
+              type: RuntimeDefault
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: tmp
+          emptyDir: {sizeLimit: 64Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: uckslice-web
+spec:
+  selector: {app.kubernetes.io/name: uckslice-web}
+  ports:
+    - {name: http, port: 3000, targetPort: http}
