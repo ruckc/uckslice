@@ -17,7 +17,7 @@ def install(app: FastAPI, cfg: AuthConfig | None = None) -> AuthConfig:
     cfg.validate()
     app.state.auth_cfg = cfg
     app.state.signer = Signer(cfg.session_secret)
-    app.state.oidc = {p.id: OIDC(p, cfg.callback_url, cfg.transport) for p in cfg.providers}
+    app.state.oidc = {p.id: OIDC(p, cfg.callback_url(p.id), cfg.transport) for p in cfg.providers}
     app.state.oauth = UckOAuthProvider(app, cfg, app.state.signer, app.state.oidc)
     app.include_router(router)
     app.add_middleware(AuthMiddleware)

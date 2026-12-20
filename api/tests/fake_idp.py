@@ -64,6 +64,6 @@ class FakeIdP:
         if self.fail_token or not rec:
             return JSONResponse({"error": "invalid_grant"}, status_code=400)
         want = base64.urlsafe_b64encode(hashlib.sha256(f["code_verifier"].encode()).digest()).rstrip(b"=").decode()
-        if want != rec["challenge"] or f.get("redirect_uri", "").endswith("/auth/callback") is False:
+        if want != rec["challenge"] or f.get("redirect_uri", "").endswith("/auth/fake/callback") is False:
             return JSONResponse({"error": "invalid_grant"}, status_code=400)
         return JSONResponse({"access_token": "up-at", "token_type": "Bearer", "id_token": self.sign(rec["claims"])})

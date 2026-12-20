@@ -87,7 +87,7 @@ async def login(request: Request, provider: str | None = None, next: str | None 
         return page("Sign-in unavailable", "<p>The identity provider could not be reached. Try again shortly.</p>", 502)
     state, nonce, verifier = secrets.token_urlsafe(24), secrets.token_urlsafe(24), secrets.token_urlsafe(48)
     challenge = _b64u(hashlib.sha256(verifier.encode()).digest())
-    q = {"response_type": "code", "client_id": prov.client_id, "redirect_uri": cfg.callback_url,
+    q = {"response_type": "code", "client_id": prov.client_id, "redirect_uri": cfg.callback_url(prov.id),
          "scope": prov.scopes, "state": state, "nonce": nonce, "code_challenge": challenge,
          "code_challenge_method": "S256"}
     resp = RedirectResponse(disc["authorization_endpoint"] + ("&" if "?" in disc["authorization_endpoint"] else "?")
@@ -99,11 +99,13 @@ async def login(request: Request, provider: str | None = None, next: str | None 
     return resp
 
 
-@router.get("/auth/callback")
-async def callback(request: Request, code: str | None = None, state: str | None = None, error: str | None = None):
+@router.get("/auth/{provider}/callback")
+async def callback(request: Request, provider: str, code: str | None = None, state: str | None = None, error: str | None = None):
     cfg, st = _cfg(request), request.app.state
     flow = st.signer.load("flow", request.cookies.get(FLOW_COOKIE))
     if not flow or not state or not hmac.compare_digest(str(flow["state"]), state):
+        return page("Sign-in failed", "<p>The sign-in attempt is invalid or expired. <a href='/auth/login'>Try again</a>.</p>", 400)
+    if flow["provider"] != provider:
         return page("Sign-in failed", "<p>The sign-in attempt is invalid or expired. <a href='/auth/login'>Try again</a>.</p>", 400)
     if error or not code:
         log.warning("login: provider returned error %r", error)

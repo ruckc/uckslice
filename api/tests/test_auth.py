@@ -37,7 +37,7 @@ def login(c, idp, nonce=None, claims=None, state=None, next_="/jobs", **over):
     q = parse_qs(urlsplit(r.headers["location"]).query)
     cl = claims or idp.id_claims(nonce or q["nonce"][0], **over)
     code = idp.issue_code(q["code_challenge"][0], cl)
-    return c.get(f"/auth/callback?code={code}&state={state or q['state'][0]}", follow_redirects=False)
+    return c.get(f"/auth/fake/callback?code={code}&state={state or q['state'][0]}", follow_redirects=False)
 
 
 def logged_in(c, idp):
@@ -60,6 +60,7 @@ def test_google_defaults_from_env():
                                "UCKSLICE_OIDC_GOOGLE_CLIENT_SECRET": "s",
                                "UCKSLICE_OIDC_GOOGLE_ALLOWED_EMAILS": "A@x.com", "UCKSLICE_OIDC_GOOGLE_ALLOWED_DOMAINS": "x.com"})
     g = cfg.provider("google")
+    assert cfg.callback_url("google") == "https://s.example.com/auth/google/callback"
     assert g.issuer == "https://accounts.google.com" and cfg.problems() == []
     assert g.allows({"email": "a@x.com", "email_verified": True})
     assert not g.allows({"email": "a@x.com", "email_verified": False})  # unverified email never matches
@@ -75,7 +76,7 @@ def test_login_redirect_contents(anon, idp):
     q = parse_qs(u.query)
     assert f"{u.scheme}://{u.netloc}{u.path}" == "https://idp.test/authorize"
     assert q["response_type"] == ["code"] and q["client_id"] == ["uck-client"]
-    assert q["redirect_uri"] == [PUBLIC_URL + "/auth/callback"]
+    assert q["redirect_uri"] == [PUBLIC_URL + "/auth/fake/callback"]
     assert q["code_challenge_method"] == ["S256"] and len(q["code_challenge"][0]) == 43
     assert q["state"][0] and q["nonce"][0] and "openid" in q["scope"][0]
     ck = r.headers["set-cookie"].lower()
@@ -124,11 +125,11 @@ def test_callback_rejects_bad_signature_and_state(anon, idp):
     orig = idp.sign
     idp.sign = lambda claims, key=None, kid=None: forged
     try:
-        assert anon.get(f"/auth/callback?code={code}&state={q['state'][0]}", follow_redirects=False).status_code == 400
+        assert anon.get(f"/auth/fake/callback?code={code}&state={q['state'][0]}", follow_redirects=False).status_code == 400
     finally:
         idp.sign = orig
     assert login(anon, idp, state="bogus").status_code == 400  # state mismatch
-    assert anon.get("/auth/callback?code=x&state=y").status_code == 400  # no flow cookie at all
+    assert anon.get("/auth/fake/callback?code=x&state=y").status_code == 400  # no flow cookie at all
 
 
 def test_allowlist_deny_by_default(anon, idp):

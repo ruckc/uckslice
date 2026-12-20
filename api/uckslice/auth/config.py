@@ -119,9 +119,9 @@ class AuthConfig:
         u = urlsplit(self.public_url)
         return f"{u.scheme}://{u.netloc}"
 
-    @property
-    def callback_url(self) -> str:
-        return f"{self.public_url}/auth/callback"
+    def callback_url(self, provider_id: str) -> str:
+        """Redirect URI registered at each upstream IdP: <PUBLIC_URL>/auth/<provider>/callback."""
+        return f"{self.public_url}/auth/{provider_id}/callback"
 
     @property
     def mcp_resource(self) -> str:

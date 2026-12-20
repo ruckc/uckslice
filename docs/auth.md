@@ -27,7 +27,7 @@ Users are stored in `users` keyed by `(provider, sub)` with email, name, picture
 ## Google (first provider)
 
 1. Google Cloud Console, APIs & Services, Credentials, Create OAuth client ID, type **Web application**.
-2. Authorized redirect URI: `<PUBLIC_URL>/auth/callback`. **It must be `https` on a public domain name**: Google only
+2. Authorized redirect URI: `<PUBLIC_URL>/auth/<provider id>/callback` (Google: `/auth/google/callback`). **It must be `https` on a public domain name**: Google only
    allows `http` for `localhost`, and does not accept bare IP addresses or private TLDs.
 3. Configure the consent screen (Internal for a Workspace, or External with test users).
 
@@ -43,7 +43,7 @@ UCKSLICE_OIDC_GOOGLE_ALLOWED_EMAILS=you@example.com,friend@example.com   # and/o
 ## Authentik / Keycloak (additional providers)
 
 Authentik: create an OAuth2/OpenID provider (confidential or public with PKCE), redirect URI
-`<PUBLIC_URL>/auth/callback`, scopes `openid email profile`. Issuer is the provider's "OpenID Configuration Issuer",
+`<PUBLIC_URL>/auth/<provider id>/callback` (Google: `/auth/google/callback`), scopes `openid email profile`. Issuer is the provider's "OpenID Configuration Issuer",
 e.g. `https://auth.example.com/application/o/uckslice/` (keep the trailing slash). Groups are in the `groups` claim.
 
 ```
@@ -53,14 +53,14 @@ UCKSLICE_OIDC_AUTHENTIK_CLIENT_ID=...   UCKSLICE_OIDC_AUTHENTIK_CLIENT_SECRET=..
 UCKSLICE_OIDC_AUTHENTIK_ALLOWED_GROUPS=printer-users
 ```
 
-Keycloak: client with Standard flow, valid redirect URI `<PUBLIC_URL>/auth/callback`, PKCE method S256. Issuer
+Keycloak: client with Standard flow, valid redirect URI `<PUBLIC_URL>/auth/<provider id>/callback` (Google: `/auth/google/callback`), PKCE method S256. Issuer
 `https://kc.example.com/realms/<realm>`. Add a "Group Membership" mapper (claim `groups`, full path off) to expose groups.
 
 ## Web login (backend-for-frontend)
 
 `GET /auth/login[?provider=id&next=/path]` (a picker page when several providers and no `provider`) starts
 authorization code + PKCE (S256) with fresh `state` and `nonce`, kept in a signed 10-minute `HttpOnly` cookie scoped to
-`/auth`. `GET /auth/callback` checks state, exchanges the code, verifies the ID token (JWKS signature, `iss`, `aud`,
+`/auth`. `GET /auth/<provider>/callback` checks state, exchanges the code, verifies the ID token (JWKS signature, `iss`, `aud`,
 `exp`, `nonce`, `azp`), applies the allow rules, upserts the user and sets the session cookie (`HttpOnly`,
 `SameSite=Lax`, `Secure` on https). `POST /auth/logout` clears it, `GET /auth/me` returns the user (401 when logged
 out), `GET /auth/providers` lists providers. The browser never sees an IdP token. JWT handling uses PyJWT: it is
