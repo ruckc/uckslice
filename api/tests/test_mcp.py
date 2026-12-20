@@ -16,6 +16,7 @@ EXPECTED = {
     "submit_slice_job": dict(), "get_job": dict(ro=True), "list_jobs": dict(ro=True),
     "get_gcode_preview": dict(ro=True), "send_job_to_printer": dict(ow=True),
     "start_print": dict(destructive=True, ow=True, confirm=True), "get_printer_status": dict(ro=True, ow=True),
+    "request_operator_action": dict(ow=True),
 }
 INIT = {"jsonrpc": "2.0", "id": 1, "method": "initialize",
         "params": {"protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": {"name": "t", "version": "1"}}}
@@ -55,7 +56,7 @@ def test_all_tools_annotated(app):
 def test_start_print_requires_confirm(app):
     with respx.mock:
         with pytest.raises(ToolError, match="confirm=true"):
-            call(app, "start_print", printer="ender5", confirm=False)
+            call(app, "start_print", printer="ender5", job_id=1, confirm=False)
 
 
 def test_mcp_requires_bearer(app):
@@ -112,17 +113,70 @@ def test_model_ref_path_traversal(app):
              model_ref="../uckslice.db")
 
 
-def test_printer_status_and_start(app):
-    app.state.c.put("/api/printers/ender5", json={"api_key": "K"})
+def done_job(app):
+    call(app, "upload_model", model_base64=base64.b64encode(b"solid x").decode(), model_filename="cube.stl")
+    jid = call(app, "submit_slice_job", printer="ender5", nozzle="0.4", filament="pla", brick_layers=False,
+               model_ref="cube.stl")["id"]
+    for _ in range(100):
+        if call(app, "get_job", job_id=jid)["status"] == "done":
+            return jid
+        time.sleep(0.1)
+    raise AssertionError("slice did not finish")
+
+
+PRINTER = {"state": {"text": "Operational", "flags": {"operational": True, "printing": False}},
+           "temperature": {"tool0": {"actual": 21.0, "target": 0.0}, "bed": {"actual": 20.0, "target": 0.0}}}
+
+
+def test_status_and_readiness_gate(app):
+    c = app.state.c
+    c.put("/api/printers/ender5", json={"api_key": "K"})
+    jid = done_job(app)
     with respx.mock:
-        respx.get("http://ender5/api/printer").mock(return_value=httpx.Response(200, json={
-            "state": {"text": "Operational", "flags": {"operational": True, "printing": False}},
-            "temperature": {"tool0": {"actual": 21.0, "target": 0.0}, "bed": {"actual": 20.0, "target": 0.0}}}))
+        respx.get("http://ender5/api/printer").mock(return_value=httpx.Response(200, json=PRINTER))
         respx.get("http://ender5/api/job").mock(return_value=httpx.Response(200, json={
             "job": {"file": {"name": "cube.gcode"}}, "progress": {"completion": None}, "state": "Operational"}))
+        sel = respx.post("http://ender5/api/files/local/cube.gcode").mock(return_value=httpx.Response(204))
+        start = respx.post("http://ender5/api/job").mock(return_value=httpx.Response(204))
         st = call(app, "get_printer_status", printer="ender5")
         assert st["state"] == "Operational" and st["temperatures"]["tool0"]["actual"] == 21.0
-        assert st["current_job"]["file"] == "cube.gcode"
-        start = respx.post("http://ender5/api/job").mock(return_value=httpx.Response(204))
-        out = call(app, "start_print", printer="ender5", confirm=True)
-        assert out["started"] and start.calls.last.request.read() == b'{"command":"start"}' or start.called
+        assert st["readiness"]["state"] == "needs_reset"
+        assert call(app, "list_printers")[0]["readiness"]["state"] == "needs_reset"
+
+        # needs_reset (default) -> refused
+        with pytest.raises(ToolError, match="needs_reset"):
+            call(app, "start_print", printer="ender5", job_id=jid, confirm=True)
+        # validation of the human declaration
+        assert c.put("/api/printers/ender5/readiness", json={"state": "ready", "filament": "nope", "nozzle": "0.4"}).status_code == 422
+        # ready but wrong filament / nozzle -> refused, names the mismatch
+        assert c.put("/api/printers/ender5/readiness", json={"state": "ready", "filament": "pla", "nozzle": "0.4"}).json()["state"] == "ready"
+        from uckslice import readiness
+        readiness.mark_ready("ender5", "petg", "0.6")
+        with pytest.raises(ToolError, match="filament.*'pla'.*'petg'.*nozzle.*'0.4'.*'0.6'"):
+            call(app, "start_print", printer="ender5", job_id=jid, confirm=True)
+        assert not start.called
+        # matching -> starts, flips to needs_reset
+        readiness.mark_ready("ender5", "pla", "0.4")
+        assert call(app, "list_printers")[0]["readiness"]["filament"] == "pla"
+        assert call(app, "start_print", printer="ender5", job_id=jid, confirm=True)["started"]
+        assert sel.called and start.called
+        assert c.get("/api/printers/ender5/readiness").json()["state"] == "needs_reset"
+        with pytest.raises(ToolError, match="needs_reset"):
+            call(app, "start_print", printer="ender5", job_id=jid, confirm=True)
+
+
+def test_operator_request(app):
+    from uckslice import notify
+    seen = []
+    notify.set_notifier(lambda e, p: seen.append((e, p)))
+    try:
+        r = call(app, "request_operator_action", printer="ender5", action="clear_bed", message="clear the bed, load PETG")
+    finally:
+        notify.set_notifier(None)
+    assert r["status"] == "open" and seen[0][0] == "operator_request" and seen[0][1]["action"] == "clear_bed"
+    reqs = app.state.c.get("/api/operator-requests").json()
+    assert reqs[0]["message"] == "clear the bed, load PETG"
+    with pytest.raises(ToolError):
+        call(app, "request_operator_action", printer="ender5", action="explode", message="x")
+    app.state.c.put("/api/printers/ender5/readiness", json={"state": "ready", "filament": "pla", "nozzle": "0.4"})
+    assert app.state.c.get("/api/operator-requests").json() == []  # marking ready resolves open requests

@@ -6,7 +6,7 @@ from mcp.server.transport_security import TransportSecuritySettings
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 
-from .. import tokens
+from .. import readiness, tokens
 from . import control, slicing
 from .common import Deps
 
@@ -57,6 +57,7 @@ def mount_mcp(app) -> MCPServer:
     # Route accepts "/mcp" exactly; the inner app serves path "/mcp" (rewrite "/mcp/" for tolerant clients).
     app.router.routes.append(Route("/mcp", gate, methods=["GET", "POST", "DELETE"]))
     app.include_router(tokens.router)
+    app.include_router(readiness.router)
 
     orig = app.router.lifespan_context
 
@@ -64,6 +65,7 @@ def mount_mcp(app) -> MCPServer:
     async def lifespan(a):
         async with orig(a) as state:
             tokens.ensure_schema(a.state.db)
+            readiness.bind(a.state.db)
             async with mcp.session_manager.run():
                 yield state
 

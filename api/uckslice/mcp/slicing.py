@@ -7,7 +7,7 @@ from pathlib import Path
 
 from mcp.server.mcpserver.exceptions import ToolError
 
-from .. import octoprint
+from .. import octoprint, readiness
 from .common import Deps, ann, printer_conn
 
 MAX_MODEL_BYTES = 200 * 1024 * 1024
@@ -112,13 +112,15 @@ def gcode_preview(path: Path) -> dict:
 def register(mcp, deps: Deps) -> None:
     @mcp.tool(title="List printers", annotations=ann("List printers", read_only=True, idempotent=True))
     def list_printers() -> list[dict]:
-        """List configured printers (id, name, bed size, nozzles, whether an OctoPrint API key is set)."""
+        """List configured printers (id, name, bed size, nozzles, API key set, and readiness: needs_reset|ready with the
+        human-declared loaded filament and nozzle)."""
         st = deps.st
         out = []
         for pid, p in st.printers.items():
             cfg = st.db.one("SELECT * FROM printer_cfg WHERE id=?", (pid,)) or {}
             out.append({"id": pid, "name": p["name"], "bed": p["bed"], "nozzles": p.get("nozzles", []),
-                        "public_path": p.get("public_path"), "has_api_key": bool(cfg.get("api_key_enc"))})
+                        "public_path": p.get("public_path"), "has_api_key": bool(cfg.get("api_key_enc")),
+                        "readiness": readiness.get_readiness(pid, st.db)})
         return out
 
     @mcp.tool(title="List profiles", annotations=ann("List slicing profiles", read_only=True, idempotent=True))

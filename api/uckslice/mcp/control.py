@@ -3,6 +3,10 @@
 Deliberately minimal: no motion, heater, raw G-code or file-management tools."""
 from mcp.server.mcpserver.exceptions import ToolError
 
+from pathlib import Path
+from typing import Literal
+
+from .. import notify, readiness
 from ..octoprint import OctoPrintError
 from .common import Deps, ann, control_for, require_confirm
 
@@ -35,17 +39,30 @@ def register(mcp, deps: Deps) -> None:
             j = await c.job()
         except OctoPrintError as e:
             raise ToolError(str(e))
-        return {"printer": printer, **_summary(p, j)}
+        return {"printer": printer, **_summary(p, j), "readiness": readiness.get_readiness(printer, deps.st.db)}
 
     @mcp.tool(title="Start print",
               annotations=ann("Start print", destructive=True, idempotent=False, open_world=True))
-    async def start_print(printer: str, confirm: bool, file: str | None = None) -> dict:
-        """START PRINTING on a physical printer (heats and moves). Requires confirm=true, which you may only
-        set after the user has explicitly approved this print. Prints the file just sent with
-        send_job_to_printer (the currently selected file), or `file` if given (selected first).
-        Fails unless the printer is operational and idle."""
+    async def start_print(printer: str, job_id: int, confirm: bool) -> dict:
+        """START PRINTING a sliced job (already sent with send_job_to_printer) on a physical printer.
+        Requires confirm=true, which you may only set after the user approved this print. Refused unless a human
+        has marked the printer `ready` (bed clear) AND the declared loaded filament and nozzle equal the job's;
+        there is no override. On success the printer becomes needs_reset. If refused, call
+        request_operator_action to ask a human to fix it."""
         require_confirm(confirm, "start_print")
-        c = control_for(deps.st, printer)
+        st = deps.st
+        j = st.db.one("SELECT * FROM jobs WHERE id=?", (job_id,))
+        if not j:
+            raise ToolError(f"no such job {job_id}")
+        if j["status"] != "done":
+            raise ToolError(f"job is {j['status']}, not done")
+        if j["printer"] != printer:
+            raise ToolError(f"job was sliced for {j['printer']!r}, not {printer!r}")
+        bad = readiness.check_start(printer, j["filament"], j["nozzle"], st.db)
+        if bad:
+            raise ToolError("Refused: " + bad)
+        fname = Path(j["model_name"]).stem + ".gcode"
+        c = control_for(st, printer)
         try:
             p = await c.printer()
             flags = p.get("state", {}).get("flags", {})
@@ -53,13 +70,22 @@ def register(mcp, deps: Deps) -> None:
                 raise ToolError("printer is not operational")
             if flags.get("printing") or flags.get("paused"):
                 raise ToolError("printer is already printing or paused")
-            if file:
-                await c.select_file(file)
-            j = await c.job()
-            name = ((j.get("job") or {}).get("file") or {}).get("name")
-            if not name:
-                raise ToolError("no file selected; call send_job_to_printer first or pass file=")
+            await c.select_file(fname)
             await c.start_job()
         except OctoPrintError as e:
             raise ToolError(str(e))
-        return {"printer": printer, "started": True, "file": name}
+        readiness.mark_needs_reset(printer, f"print of job {job_id} started", st.db)
+        return {"printer": printer, "job_id": job_id, "started": True, "file": fname}
+
+    @mcp.tool(title="Request operator action",
+              annotations=ann("Request operator action", destructive=False, idempotent=False, open_world=True))
+    def request_operator_action(printer: str, action: Literal["clear_bed", "change_filament", "change_nozzle", "other"],
+                                message: str) -> dict:
+        """Ask a human to do something physical (clear the bed, change filament/nozzle). Records an open request
+        (shown in the UI) and sends a notification. Does not change printer state."""
+        st = deps.st
+        if printer not in st.printers:
+            raise ToolError(f"unknown printer {printer!r}; known: {sorted(st.printers)}")
+        req = readiness.create_request(printer, action, message, st.db)
+        notify.notify("operator_request", {k: req[k] for k in ("id", "printer_id", "action", "message")})
+        return req
