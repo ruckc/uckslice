@@ -21,9 +21,11 @@ try {
 		}
 		await new Promise((r) => setTimeout(r, 500));
 	}
-	const browser = await chromium.launch();
+	const browser = await chromium.launch({
+		args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist']
+	});
 	const ctx = await browser.newContext({
-		viewport: { width: 1280, height: 800 },
+		viewport: { width: 1440, height: 900 },
 		deviceScaleFactor: 1
 	});
 	const page = await ctx.newPage();
@@ -32,6 +34,11 @@ try {
 	await page.getByRole('combobox', { name: 'Printer' }).filter({ hasText: 'Ender 5' }).waitFor();
 	mkdirSync('shots', { recursive: true });
 	await page.screenshot({ path: 'shots/slice.png' });
+	// Plate view with the 20 mm test cube loaded.
+	await page.locator('input[type=file]').first().setInputFiles('../engine/orca/test-cube-20mm.stl');
+	await page.getByText('Size 20.0 x 20.0 x 20.0 mm').waitFor();
+	await page.waitForTimeout(500);
+	await page.screenshot({ path: 'shots/plate.png', fullPage: true });
 	await browser.close();
 } finally {
 	server.kill();

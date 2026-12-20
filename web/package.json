@@ -17,7 +17,9 @@
 		"screenshot": "node scripts/screenshot.mjs"
 	},
 	"dependencies": {
-		"@ruckc/truss-ui": "^1.82.0"
+		"@ruckc/truss-ui": "^1.82.0",
+		"@types/three": "^0.187.0",
+		"three": "^0.187.0"
 	},
 	"devDependencies": {
 		"@eslint/js": "^10.0.1",

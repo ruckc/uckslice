@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { Button, FileUpload, Page, Select, Switch, toasts } from '@ruckc/truss-ui';
+	import PlateView from '../lib/plate/PlateView.svelte';
 	import { api, type Printer, type Job } from '../lib/api';
 
 	let printers = $state<Printer[]>([]);
@@ -10,6 +11,8 @@
 	let file = $state<File | null>(null);
 	let job = $state<Job | null>(null);
 	let busy = $state(false);
+	let plate = $state<PlateView>();
+	const bed = $derived(printers.find((p) => p.id === printer)?.bed ?? null);
 
 	$effect(() => {
 		api.printers().then((r) => {
@@ -25,7 +28,8 @@
 	async function slice() {
 		if (!file || !printer || nozzle === null || !filament) return;
 		busy = true;
-		const r = await api.createJob(file, { printer, nozzle, filament, brickLayers });
+		const upload = (await plate?.exportFile()) ?? file;
+		const r = await api.createJob(upload, { printer, nozzle, filament, brickLayers });
 		job = r.data;
 		busy = false;
 		toasts.success(`Job ${r.data.id} queued${r.source === 'mock' ? ' (mock)' : ''}`);
@@ -43,45 +47,59 @@
 </script>
 
 <Page title="Slice" subtitle="Slice a model and push it to OctoPrint">
-	<form
-		class="form"
-		onsubmit={(e) => {
-			e.preventDefault();
-			slice();
-		}}
-	>
-		<FileUpload
-			label="Model"
-			hint="STL or 3MF"
-			accept=".stl,.3mf,.obj"
-			onfiles={(f) => (file = f[0] ?? null)}
-		/>
-		<Select label="Printer" options={printerOptions} bind:value={printer} />
-		<Select label="Nozzle" options={nozzleOptions} bind:value={nozzle} />
-		<Select label="Filament" options={filamentOptions} bind:value={filament} />
-		<Switch label="Brick layers" bind:checked={brickLayers} />
-		<div class="row">
-			<Button
-				type="submit"
-				disabled={!file || busy}
-				disabledReason={file ? undefined : 'Choose a model first'}
-			>
-				Slice
-			</Button>
-			<Button
-				variant="tonal"
-				disabled={!job || busy}
-				disabledReason={job ? undefined : 'Slice a model first'}
-				onclick={send}
-			>
-				Send to OctoPrint
-			</Button>
-		</div>
-		<p class="note">Send uploads and selects the file only; it never starts the print.</p>
-	</form>
+	<div class="layout">
+		<form
+			class="form"
+			onsubmit={(e) => {
+				e.preventDefault();
+				slice();
+			}}
+		>
+			<FileUpload
+				label="Model"
+				hint="STL or 3MF"
+				accept=".stl,.3mf,.obj"
+				onfiles={(f) => (file = f[0] ?? null)}
+			/>
+			<Select label="Printer" options={printerOptions} bind:value={printer} />
+			<Select label="Nozzle" options={nozzleOptions} bind:value={nozzle} />
+			<Select label="Filament" options={filamentOptions} bind:value={filament} />
+			<Switch label="Brick layers" bind:checked={brickLayers} />
+			<div class="row">
+				<Button
+					type="submit"
+					disabled={!file || busy}
+					disabledReason={file ? undefined : 'Choose a model first'}
+				>
+					Slice
+				</Button>
+				<Button
+					variant="tonal"
+					disabled={!job || busy}
+					disabledReason={job ? undefined : 'Slice a model first'}
+					onclick={send}
+				>
+					Send to OctoPrint
+				</Button>
+			</div>
+			<p class="note">Send uploads and selects the file only; it never starts the print.</p>
+		</form>
+		<PlateView bind:this={plate} {file} {bed} />
+	</div>
 </Page>
 
 <style>
+	.layout {
+		display: grid;
+		grid-template-columns: minmax(16rem, 22rem) minmax(0, 1fr);
+		gap: 1.5rem;
+		align-items: start;
+	}
+	@media (max-width: 1000px) {
+		.layout {
+			grid-template-columns: 1fr;
+		}
+	}
 	.form {
 		display: grid;
 		gap: 1rem;

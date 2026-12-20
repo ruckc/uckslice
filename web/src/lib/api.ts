@@ -1,6 +1,13 @@
 /** Thin typed client for the uckslice backend (/api). Falls back to mock data when the backend is unreachable. */
 
-export type Printer = { id: string; name: string; nozzles: number[]; filaments: string[] };
+export type Bed = { x: number; y: number; z: number };
+export type Printer = {
+	id: string;
+	name: string;
+	bed?: Bed;
+	nozzles: number[];
+	filaments: string[];
+};
 export type Profile = {
 	id: string;
 	name: string;
@@ -32,8 +39,20 @@ const FILAMENTS = ['PLA', 'PETG', 'ABS', 'ASA'];
 
 const mock = {
 	printers: [
-		{ id: 'ender5', name: 'Ender 5', nozzles: NOZZLES, filaments: FILAMENTS },
-		{ id: 'a350', name: 'Snapmaker A350', nozzles: NOZZLES, filaments: FILAMENTS }
+		{
+			id: 'ender5',
+			name: 'Ender 5',
+			bed: { x: 230, y: 225, z: 300 },
+			nozzles: NOZZLES,
+			filaments: FILAMENTS
+		},
+		{
+			id: 'a350',
+			name: 'Snapmaker A350',
+			bed: { x: 320, y: 350, z: 325 },
+			nozzles: NOZZLES,
+			filaments: FILAMENTS
+		}
 	] as Printer[],
 	profiles: [
 		{
