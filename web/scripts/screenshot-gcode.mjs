@@ -30,7 +30,10 @@ try {
 		deviceScaleFactor: 1
 	});
 	const page = await ctx.newPage();
-	const json = (body) => ({ contentType: 'application/json', body: JSON.stringify(body) });
+	const json = (/** @type {unknown} */ body) => ({
+		contentType: 'application/json',
+		body: JSON.stringify(body)
+	});
 	await page.route('**/api/printers', (r) =>
 		r.fulfill(
 			json([
