@@ -4,11 +4,16 @@ Why: Google (and many IdPs) cannot be an MCP resource server (opaque tokens, no 
 is the client id). So users log in upstream through the normal web session, and uckslice issues its own tokens:
 opaque, SHA-256-hashed in the DB, audience <PUBLIC_URL>/mcp, scopes uckslice.read|slice|print.
 Auth code + PKCE (S256 only, enforced by the SDK), rotating refresh tokens with reuse detection, revocation."""
+import asyncio
 import hashlib
+import ipaddress
 import logging
 import secrets
+import socket
 import time
 from urllib.parse import urlsplit
+
+import httpx
 
 import jwt
 from mcp.server.auth.provider import (AccessToken, AuthorizationCode, AuthorizationParams, AuthorizeError,
@@ -28,6 +33,26 @@ AUTHREQ_TTL = 600
 MAX_CLIENTS = 1000
 LOOPBACK = {"localhost", "127.0.0.1", "::1"}
 BAD_SCHEMES = {"javascript", "data", "file", "about", "blob", "vbscript", "ftp"}
+
+
+CIMD_TTL = 3600
+CIMD_MAX_BYTES = 32 * 1024
+CIMD_CACHE_MAX = 500
+
+
+def _public_host(host: str) -> bool:
+    """SSRF guard for CIMD fetches: every resolved address must be globally routable."""
+    try:
+        infos = socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)
+    except OSError:
+        return False
+    return bool(infos) and all(ipaddress.ip_address(i[4][0]).is_global for i in infos)
+
+
+def is_cimd_id(client_id: str) -> bool:
+    u = urlsplit(client_id)
+    return u.scheme == "https" and bool(u.hostname) and u.path not in ("", "/") and not u.fragment \
+        and not u.username and not u.password
 
 
 def h(token: str) -> str:
@@ -57,13 +82,63 @@ class UckOAuthProvider:
     def db(self):
         return self.app.state.db
 
-    # ---- clients (RFC 7591) ----
+    # ---- clients: Client ID Metadata Documents (client_id is an https URL that serves the metadata) ----
+    # Dynamic registration (RFC 7591) is disabled; rows already in oauth_clients keep working.
+    _cimd: dict = {}
+
     def client_sync(self, client_id: str) -> OAuthClientInformationFull | None:
+        if is_cimd_id(client_id):
+            hit = self._cimd.get(client_id)
+            return hit[1] if hit and hit[0] > time.time() else None
         row = self.db.one("SELECT info FROM oauth_clients WHERE client_id=?", (client_id,))
         return OAuthClientInformationFull.model_validate_json(row["info"]) if row else None
 
     async def get_client(self, client_id: str):
-        return self.client_sync(client_id)
+        if not is_cimd_id(client_id):
+            return self.client_sync(client_id)
+        hit = self._cimd.get(client_id)
+        if hit and hit[0] > time.time():
+            return hit[1]
+        try:
+            info = await self._fetch_cimd(client_id)
+        except Exception as e:  # noqa: BLE001 - any failure means "unknown client"
+            log.warning("CIMD fetch for %s failed: %s", client_id, e)
+            return None
+        if len(self._cimd) >= CIMD_CACHE_MAX:
+            self._cimd.clear()
+        self._cimd[client_id] = (time.time() + CIMD_TTL, info)
+        return info
+
+    async def _fetch_cimd(self, client_id: str) -> OAuthClientInformationFull:
+        host = urlsplit(client_id).hostname
+        if not await asyncio.to_thread(_public_host, host):
+            raise ValueError("host does not resolve to a public address")
+        async with httpx.AsyncClient(timeout=5, follow_redirects=False) as c:
+            async with c.stream("GET", client_id, headers={"Accept": "application/json"}) as r:
+                if r.status_code != 200:
+                    raise ValueError(f"HTTP {r.status_code}")
+                body = b""
+                async for chunk in r.aiter_bytes():
+                    body += chunk
+                    if len(body) > CIMD_MAX_BYTES:
+                        raise ValueError("document too large")
+        doc = __import__("json").loads(body)
+        if doc.get("client_id") != client_id:
+            raise ValueError("client_id in document does not match its URL")
+        if doc.get("token_endpoint_auth_method", "none") != "none" or doc.get("client_secret"):
+            raise ValueError("only public clients (token_endpoint_auth_method none) are supported")
+        uris = doc.get("redirect_uris") or []
+        if not uris:
+            raise ValueError("redirect_uris required")
+        for u in uris:
+            check_redirect_uri(str(u))
+        req = set((doc.get("scope") or "").split())
+        if req - set(ALL_SCOPES):
+            raise ValueError("unknown scopes")
+        return OAuthClientInformationFull(
+            client_id=client_id, client_name=str(doc.get("client_name") or client_id)[:100], redirect_uris=uris,
+            token_endpoint_auth_method="none", grant_types=["authorization_code", "refresh_token"],
+            response_types=["code"], scope=" ".join(sorted(req)) or " ".join(ALL_SCOPES))
 
     async def register_client(self, client_info: OAuthClientInformationFull) -> None:
         if not client_info.redirect_uris:

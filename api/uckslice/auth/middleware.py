@@ -10,7 +10,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 from .session import SESSION_COOKIE
 
-PUBLIC_EXACT = {"/api/health", "/mcp", "/authorize", "/token", "/register", "/revoke"}
+PUBLIC_EXACT = {"/api/health", "/mcp", "/authorize", "/token", "/revoke"}
 PUBLIC_PREFIXES = ("/auth/", "/.well-known/", "/mcp/")
 UNSAFE = {"POST", "PUT", "PATCH", "DELETE"}
 CSRF_HEADER = "x-requested-with"

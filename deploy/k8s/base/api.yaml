@@ -23,7 +23,7 @@ spec:
         seccompProfile: {type: RuntimeDefault}
       containers:
         - name: api
-          image: ghcr.io/ruckc/uckslice-api:latest
+          image: enzarb.io/uckslice-api:latest
           ports:
             - {name: http, containerPort: 8000}
           envFrom:

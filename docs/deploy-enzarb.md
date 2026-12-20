@@ -44,39 +44,60 @@ in pgop (via the enzarb UI), then put its connection URL in the Secret key `UCKS
 manifest change needed. `overlays/db-statefulset` is the alternative: a `postgres:17-alpine` StatefulSet
 (`uckslice-db`, 10 Gi PVC) with the password from `UCKSLICE_PG_PASSWORD`; the overlay composes the URL.
 
+## Facts a fresh session needs
+
+| Item | Value |
+|---|---|
+| Repo / branch | `ruckc/uckslice`, deploy from `main` (not protected). The enzarb GitHub App must be installed on the repo (owner's step; a missing install shows as "blocked" under Settings > CI in enzarb). |
+| CI | `.github/workflows/app-images.yml`, `runs-on: enzarb` (amd64 only, fresh pod per job, 2 CPU / 4 GiB / 20 GiB by default; ask an admin to raise it if a build runs out). No login step: `docker push` to `enzarb.io` from an enzarb runner just works. The Orca engine image (`ghcr.io/ruckc/uckslice-orca`, public, built by `orca-engine.yml` on GitHub-hosted runners, amd64+arm64) stays on ghcr. |
+| Images | `enzarb.io/uckslice-api:<commit sha>` and `enzarb.io/uckslice-web:<commit sha>` (also `:latest`; deploy by sha or digest, not latest). Names have no org path; the registry attributes them to the repo owner. The front is `nginxinc/nginx-unprivileged:1.28-alpine`. |
+| Pull secret | None to create. The environment's "image source" gives pods a pull secret and `imagePullPolicy: Always`; do not add another pull secret to pods using `enzarb.io` images. |
+| Environment | name `uckslice` (namespace `env-uckslice`), gVisor, egress default deny, limits 6 CPU / 8 GiB memory / 30 GiB storage. Budget: api limit 2 CPU / 4 GiB / 4 GiB ephemeral, web 0.5 CPU / 256 MiB / 256 MiB, front 0.5 CPU / 128 MiB / 128 MiB, PVC `/data` 10 GiB (`enzarb-lvm`), Postgres via pgop (or the 10 GiB StatefulSet overlay). The api uses strategy `Recreate`; web/front rolling updates need one extra pod each. |
+| Secrets (names only) | `uckslice-secrets`: `UCKSLICE_SESSION_SECRET` (>= 32 chars), `UCKSLICE_OIDC_GOOGLE_CLIENT_ID`, `UCKSLICE_OIDC_GOOGLE_CLIENT_SECRET`, `UCKSLICE_SECRET_KEY` (Fernet; reuse the Pi's so stored OctoPrint keys decrypt), `UCKSLICE_DATABASE_URL` (or `UCKSLICE_PG_PASSWORD` for the StatefulSet overlay), optional `UCKSLICE_VAPID_PRIVATE_KEY`, `UCKSLICE_OIDC_GOOGLE_ALLOWED_EMAILS` (set one: empty admits any Google account). Values come from the user, never from git or chat. |
+| Config | `UCKSLICE_PUBLIC_URL=https://slice.ruck.io`, `UCKSLICE_OIDC_PROVIDERS=google` (ConfigMap `uckslice-config`). Google redirect URI: `https://slice.ruck.io/auth/callback`. |
+| Internet egress (443) | `accounts.google.com`, `oauth2.googleapis.com`, `www.googleapis.com` (Google OIDC discovery, token, JWKS; the code hardcodes only `accounts.google.com`, the rest comes from its discovery document, so confirm on first login). **MCP CIMD**: the api fetches each MCP client's metadata document (its `client_id` URL) over https, so allow the hosts of the clients you use (e.g. `claude.ai`, `vscode.dev`; ask the user which clients). Web push (optional, browser dependent): `fcm.googleapis.com`, `*.push.services.mozilla.com`, `*.push.apple.com`, `*.notify.windows.com`. |
+| LAN | TCP 80 to `192.168.23.78` only (use the IP). OctoPrint is `http://192.168.23.78/ender5` and `/a350` through rprox on the Pi. The user opens the firewall hole. |
+
 ## Runbook (for the uckslice session in the enzarb environment)
 
-1. **Images.** Make sure `ghcr.io/ruckc/uckslice-api` and `uckslice-web` are published with the non-root Dockerfiles
-   (amd64). Pin a tag/digest in `deploy/k8s/base/kustomization.yaml` (`images:`) rather than `latest`.
-2. **Namespace + secrets.** In the target namespace create `uckslice-secrets` from `deploy/k8s/secrets.example.yaml`
-   (never commit the filled copy). Keys: `UCKSLICE_SESSION_SECRET`, `UCKSLICE_OIDC_GOOGLE_CLIENT_ID`,
-   `UCKSLICE_OIDC_GOOGLE_CLIENT_SECRET`, `UCKSLICE_SECRET_KEY`, `UCKSLICE_DATABASE_URL` (db-external) or
-   `UCKSLICE_PG_PASSWORD` (db-statefulset), optional `UCKSLICE_VAPID_PRIVATE_KEY` and
-   `UCKSLICE_OIDC_GOOGLE_ALLOWED_EMAILS` (set one: an empty allow list admits any Google account, see `docs/auth.md`).
-   Reuse the Pi's `UCKSLICE_SECRET_KEY` (or its `/data/secret.key` contents) so stored OctoPrint API keys decrypt.
-3. **Apply.** `kubectl apply -n <ns> -k deploy/k8s/overlays/db-external` (or `db-statefulset`). Check
-   `kubectl -n <ns> rollout status deploy/uckslice-api deploy/uckslice-web deploy/uckslice-front`. If pods are rejected,
-   read the PSA/gVisor event: nothing in the specs needs privileges.
-4. **Data.** The api creates its schema on start. To carry over existing jobs and printer keys, follow the database
-   migration notes from the Postgres work (export from the Pi's `uckslice-data` volume, import into the new DB), and copy
-   any needed files from the Pi volume into the `uckslice-data` PVC (`kubectl cp` into the api pod, `/data`). Do this
-   with the Pi's api stopped (step 8) or accept losing writes since the copy.
-5. **Expose.** Publish Service `uckslice-front` (ClusterIP, port 8080) as `https://slice.ruck.io` through enzarb's
-   ingress/route. TLS terminates there; it must pass `X-Forwarded-Proto: https`. Keep the Pi's DNS/route for
-   `slice.ruck.io` until verification passes (see rollback).
-6. **Google OAuth.** In the Google Cloud console add redirect URI `https://slice.ruck.io/auth/callback` (keep the
-   current one until cutover is done). `UCKSLICE_PUBLIC_URL=https://slice.ruck.io` and `UCKSLICE_OIDC_PROVIDERS=google`
-   are in the `uckslice-config` ConfigMap.
-7. **Verify.** `curl https://slice.ruck.io/api/health` returns `{"status":"ok"}`; `/.well-known/oauth-authorization-server`
-   and `/.well-known/oauth-protected-resource` answer; `/api/printers` without login is 401; log in with Google;
-   slice the 20 mm test cube; the OctoPrint nav links open `http://192.168.23.78/ender5/` and `/a350/`; set each printer's
-   API key (`PUT /api/printers/{id}`) and confirm `/api/printers/{id}/status` works from the cluster (needs the firewall
-   rule cluster -> 192.168.23.78:80); an MCP client can connect to `/mcp` and call a tool.
-8. **Retire the Pi copy.** Only after step 7: on the Pi stop and remove the uckslice services
-   (`docker compose --profile uckslice down`, or `rm -sf uckslice uckslice-api uckslice-web`), and delete the `uckslice`
-   profile services, the `uckslice-data` volume (after a final backup), the `uckslice-nginx` config and the `uckslice`
-   route in the rprox config from `deploy/pi/compose.yaml`. **Keep** `reverse-proxy` (rprox), `ender5`, `a350`: the
-   cluster reaches OctoPrint through rprox. Remove the old redirect URI from Google when no longer needed.
+The enzarb MCP tools create the environment and, with the owner's approval, attach the calling sandbox to it. They do not
+deploy: from that sandbox you deploy with `kubectl`.
+
+1. **Environment.** Ask the tools to create environment `uckslice` (limits and egress above). Wait for owner approval and
+   for the sandbox attach, then confirm `kubectl -n env-uckslice get pods` works.
+2. **Images.** Check that a push to `main` built both images (`gh run list -R ruckc/uckslice --workflow app-images`) and
+   note the commit sha. Pin it in `deploy/k8s/base/kustomization.yaml` (`images:` `newTag: <sha>`).
+3. **Test first, before deploying anything.**
+   * LAN: run a throwaway pod (restricted PSA) in the namespace and `curl -s -o /dev/null -w '%{http_code}\n'
+     http://192.168.23.78/ender5/` (expect 302 or 200). If it fails, stop and tell the user (firewall).
+   * Egress: `curl -sI https://accounts.google.com/.well-known/openid-configuration` from a pod (expect 200).
+   * Slicer under gVisor, non-root: run the api image as a pod with the manifest's securityContext, then
+     `kubectl exec` and slice `engine/orca/test-cube-20mm.stl` through the API or run `/opt/orca/bin/orca-slicer --slice 0`
+     directly. Locally this worked with `--user 10001 --cap-drop ALL --read-only --tmpfs /tmp` and under `runsc`. If it
+     fails in the cluster, **stop and send the exact error output to the enzarb session**; do not weaken the securityContext.
+4. **Secrets and DB.** Create `uckslice-secrets` from `deploy/k8s/secrets.example.yaml` (user supplies values). For the
+   default overlay, create a pgop Cluster and put its URL in `UCKSLICE_DATABASE_URL`
+   (`postgresql://uckslice:<pw>@<host>:5432/uckslice?sslmode=require`); otherwise use the `db-statefulset` overlay.
+5. **Apply.** `kubectl apply -k deploy/k8s/overlays/db-external` (or `db-statefulset`), then
+   `kubectl -n env-uckslice rollout status deploy/uckslice-api deploy/uckslice-web deploy/uckslice-front`. Pods rejected
+   by PSA/gVisor: read the event; nothing in the specs needs privileges.
+6. **Data (optional).** The api creates its schema on start. To carry over jobs and printer keys, export from the Pi's
+   `uckslice-data` volume and import into the new database (`kubectl cp` files into `/data`). Do it with the Pi api stopped.
+7. **Internal verification** (before publishing): `kubectl port-forward svc/uckslice-front 8080:8080`, then
+   `curl localhost:8080/api/health` returns `{"status":"ok"}`; `/api/printers` without login is 401;
+   `/.well-known/oauth-authorization-server` shows `client_id_metadata_document_supported: true` and **no**
+   `registration_endpoint`; `/.well-known/oauth-protected-resource` answers.
+8. **Publish last.** Create Exposure `slice` (`enzarb.dev/v1alpha1`, `spec: {service: uckslice-front, port: 8080,
+   visibility: public}`) with **no hosts first**. Only after the enzarb session confirms the DNS CNAME for
+   `slice.ruck.io` (DNS goes through the enzarb session and coordinator, not you), add `hosts: [slice.ruck.io]`.
+9. **Google OAuth.** Add redirect URI `https://slice.ruck.io/auth/callback` in the Google console (keep the old one until
+   cutover is done). Log in, slice the 20 mm cube, set each printer's API key (`PUT /api/printers/{id}`), check
+   `/api/printers/{id}/status` works, and connect an MCP client to `https://slice.ruck.io/mcp` (it identifies itself with a
+   CIMD URL; no registration).
+10. **Retire the Pi copy.** Only after step 9: on the Pi stop and remove the uckslice services
+    (`docker compose --profile uckslice down`), then delete the `uckslice` profile services, the `uckslice-data` volume
+    (after a final backup), the `uckslice-nginx` config and the `uckslice` route in rprox from `deploy/pi/compose.yaml`.
+    Back up `~/compose.yaml` first. **Keep** `reverse-proxy` (rprox), `ender5`, `a350`.
 
 ## Behaviour to know about
 

@@ -8,7 +8,7 @@ endpoint sits behind a proxy and requires a bearer token.
 ## Auth
 
 See [auth.md](auth.md). `/mcp` is an OAuth 2.1 protected resource: interactive clients discover the authorization
-server from the 401 challenge, register dynamically, and sign in through uckslice (which delegates to Google or another
+server from the 401 challenge, identify themselves with a client ID metadata document URL (CIMD; no dynamic registration), and sign in through uckslice (which delegates to Google or another
 OIDC provider). Per-tool scopes `uckslice.read|slice|print` are enforced. Static `uck_...` bearer tokens remain for
 automation; create them (optionally with a scope subset) on the MCP tokens page while logged in.
 

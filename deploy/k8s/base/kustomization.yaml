@@ -25,7 +25,7 @@ configMapGenerator:
       - default.conf=nginx-default.conf
 # Pin these (tag or digest) at release time.
 images:
-  - name: ghcr.io/ruckc/uckslice-api
+  - name: enzarb.io/uckslice-api
     newTag: latest
-  - name: ghcr.io/ruckc/uckslice-web
+  - name: enzarb.io/uckslice-web
     newTag: latest

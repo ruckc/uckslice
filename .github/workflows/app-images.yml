@@ -1,4 +1,7 @@
 name: app-images
+# Builds on the enzarb runner (amd64 only) and pushes to the enzarb registry. No login step: a docker push from an
+# enzarb runner to enzarb.io is already authenticated. The base image (Orca engine) still comes from public ghcr.io.
+# Image names have no org/user path: the registry attributes them to the repository owner.
 on:
   push:
     branches: [main]
@@ -7,39 +10,27 @@ on:
 
 permissions:
   contents: read
-  packages: write
 
 jobs:
   api:
-    runs-on: ubuntu-24.04
+    runs-on: enzarb
     steps:
       - uses: actions/checkout@v4
-      - uses: docker/setup-qemu-action@v3   # app layers are small; QEMU is fine here
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
-        with: { registry: ghcr.io, username: '${{ github.actor }}', password: '${{ secrets.GITHUB_TOKEN }}' }
-      - uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: api/Dockerfile
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: ghcr.io/ruckc/uckslice-api:latest,ghcr.io/ruckc/uckslice-api:${{ github.sha }}
-          cache-from: type=gha,scope=api
-          cache-to: type=gha,scope=api,mode=max
+      - name: Build and push api
+        run: |
+          docker pull enzarb.io/uckslice-api:latest || true     # layer cache (nothing carries over between jobs)
+          docker build -f api/Dockerfile --cache-from enzarb.io/uckslice-api:latest \
+            -t enzarb.io/uckslice-api:${{ github.sha }} -t enzarb.io/uckslice-api:latest .
+          docker push enzarb.io/uckslice-api:${{ github.sha }}
+          docker push enzarb.io/uckslice-api:latest
   web:
-    runs-on: ubuntu-24.04
+    runs-on: enzarb
     steps:
       - uses: actions/checkout@v4
-      - uses: docker/setup-qemu-action@v3
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
-        with: { registry: ghcr.io, username: '${{ github.actor }}', password: '${{ secrets.GITHUB_TOKEN }}' }
-      - uses: docker/build-push-action@v6
-        with:
-          context: web
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: ghcr.io/ruckc/uckslice-web:latest,ghcr.io/ruckc/uckslice-web:${{ github.sha }}
-          cache-from: type=gha,scope=web
-          cache-to: type=gha,scope=web,mode=max
+      - name: Build and push web
+        run: |
+          docker pull enzarb.io/uckslice-web:latest || true
+          docker build --cache-from enzarb.io/uckslice-web:latest \
+            -t enzarb.io/uckslice-web:${{ github.sha }} -t enzarb.io/uckslice-web:latest web
+          docker push enzarb.io/uckslice-web:${{ github.sha }}
+          docker push enzarb.io/uckslice-web:latest

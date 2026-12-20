@@ -18,15 +18,32 @@ INSTRUCTIONS = (
 )
 
 
+def _advertise_cimd() -> None:
+    """Add client_id_metadata_document_supported to the SDK's RFC 8414 metadata."""
+    from mcp.server.auth import routes as r
+    if getattr(r.build_metadata, "_cimd", False):
+        return
+    orig = r.build_metadata
+
+    def build(*a, **kw):
+        m = orig(*a, **kw)
+        m.client_id_metadata_document_supported = True
+        return m
+    build._cimd = True
+    r.build_metadata = build
+
+
 def build_server(app) -> MCPServer:
     cfg = app.state.auth_cfg
+    _advertise_cimd()
     mcp = MCPServer(
         "uckslice", instructions=INSTRUCTIONS, auth_server_provider=app.state.oauth,
         auth=AuthSettings(
             issuer_url=cfg.public_url, resource_server_url=cfg.mcp_resource, required_scopes=[],
             scopes_supported=list(ALL_SCOPES), validate_token_resource=True,
+            # CIMD only: clients are identified by an https metadata-document URL; no /register endpoint.
             client_registration_options=ClientRegistrationOptions(
-                enabled=True, valid_scopes=list(ALL_SCOPES), default_scopes=list(ALL_SCOPES)),
+                enabled=False, valid_scopes=list(ALL_SCOPES), default_scopes=list(ALL_SCOPES)),
             revocation_options=RevocationOptions(enabled=True)))
     deps = Deps(app)
     slicing.register(mcp, deps)

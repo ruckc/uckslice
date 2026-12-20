@@ -217,7 +217,8 @@ def test_mcp_401_challenge_and_metadata(anon):
             d["authorization_servers"] == [PUBLIC_URL]
         assert set(d["scopes_supported"]) == {"uckslice.read", "uckslice.slice", "uckslice.print"}
     md = anon.get("/.well-known/oauth-authorization-server").json()
-    assert md["code_challenge_methods_supported"] == ["S256"] and md["registration_endpoint"].endswith("/register")
+    assert md["code_challenge_methods_supported"] == ["S256"] and "registration_endpoint" not in md \
+        and md["client_id_metadata_document_supported"] is True
     assert md["token_endpoint"].endswith("/token") and md["revocation_endpoint"].endswith("/revoke")
 
 
@@ -244,9 +245,23 @@ def pkce():
 
 
 def register(c, redirect="http://localhost:9999/cb", **kw):
-    return c.post("/register", json={"redirect_uris": [redirect], "client_name": "Test MCP Client",
-                                     "token_endpoint_auth_method": "none", "grant_types": ["authorization_code", "refresh_token"],
-                                     "response_types": ["code"], **kw})
+    """Stand-in for a CIMD client: validate like the real fetch does, then seed the provider's metadata cache."""
+    import time, types
+    from uckslice.auth import oauth as o
+    from mcp.shared.auth import OAuthClientInformationFull
+    prov = c.app.state.oauth
+    cid = f"https://client.example/{secrets.token_hex(4)}/client.json"
+    try:
+        o.check_redirect_uri(redirect)
+        if set(kw.get("scope", "").split()) - set(o.ALL_SCOPES):
+            raise ValueError("scope")
+    except Exception:  # noqa: BLE001
+        return types.SimpleNamespace(status_code=400, json=lambda: {})
+    prov._cimd[cid] = (time.time() + 600, OAuthClientInformationFull(
+        client_id=cid, client_name="Test MCP Client", redirect_uris=[redirect], token_endpoint_auth_method="none",
+        grant_types=["authorization_code", "refresh_token"], response_types=["code"],
+        scope=kw.get("scope") or " ".join(o.ALL_SCOPES)))
+    return types.SimpleNamespace(status_code=201, json=lambda: {"client_id": cid})
 
 
 def authorize(c, idp, cid, challenge, scope="uckslice.read uckslice.slice uckslice.print", redirect="http://localhost:9999/cb",
@@ -295,7 +310,18 @@ def full_oauth(c, idp, scope="uckslice.read uckslice.slice uckslice.print"):
     return cid, r.json()
 
 
-def test_dcr_and_redirect_validation(anon):
+def test_dcr_disabled_and_cimd_rules(anon):
+    from uckslice.auth import oauth as o
+    assert anon.post("/register", json={"redirect_uris": ["https://x.example/cb"]}).status_code in (401, 404, 405)
+    assert o.is_cimd_id("https://client.example/id.json") and not o.is_cimd_id("https://client.example")
+    assert not o.is_cimd_id("http://client.example/id.json") and not o.is_cimd_id("abc123")
+    import asyncio
+    prov = anon.app.state.oauth
+    for bad in ("https://localhost/c.json", "https://127.0.0.1/c.json", "https://10.0.0.5/c.json"):
+        assert asyncio.run(prov.get_client(bad)) is None, bad
+
+
+def test_redirect_validation(anon):
     r = register(anon)
     assert r.status_code == 201 and r.json()["client_id"]
     for bad in ("http://evil.example/cb", "javascript:alert(1)", "https://x.example/cb#frag"):

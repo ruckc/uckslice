@@ -90,7 +90,7 @@ audience is the client id. So users sign in upstream through the web session, an
 |---|---|
 | `/.well-known/oauth-protected-resource` and `/.well-known/oauth-protected-resource/mcp` | RFC 9728; `authorization_servers` is uckslice itself |
 | `/.well-known/oauth-authorization-server` | RFC 8414 metadata |
-| `POST /register` | RFC 7591 dynamic client registration. Redirect URIs must be `https`, loopback `http`, or a private-use scheme (`cursor://`); no fragments, no `javascript:` etc. |
+| client identity | **CIMD** (OAuth Client ID Metadata Documents): `client_id` is an https URL serving JSON (`client_id` equal to that URL, `client_name`, `redirect_uris`, `token_endpoint_auth_method: none`). uckslice fetches it (5 s, 32 KiB, no redirects, public IPs only, cached 1 h). Redirect URIs must be `https`, loopback `http`, or a private-use scheme (`cursor://`). There is **no** `/register`; the metadata advertises `client_id_metadata_document_supported`. |
 | `GET /authorize` | authorization code, **PKCE S256 only**, `resource` must be `<PUBLIC_URL>/mcp`. Sends the browser to `/auth/consent` |
 | `/auth/consent` | requires the upstream login, shows the client name, redirect host and the scopes; Approve/Deny (CSRF-protected) |
 | `POST /token` | `authorization_code` and `refresh_token`. Refresh tokens rotate; presenting an already-used refresh token or code revokes the whole token family |
@@ -119,9 +119,9 @@ user (Tokens page in the avatar menu, or `POST /api/tokens {"name":..., "scopes"
 `<PUBLIC_URL>/mcp` or `UCKSLICE_MCP_AUDIENCE`, provider allow rules, scopes from `scope`/`scp`). Only useful with an IdP
 that can mint tokens for this audience (Keycloak, Authentik); never with Google.
 
-MCP clients register themselves (DCR), so no pre-registration at the upstream IdP is needed: the clients talk only to
-uckslice. If a client cannot do DCR, register it by calling `POST /register` once with its redirect URI and enter the
-returned `client_id` (use `token_endpoint_auth_method: none` for a public PKCE client).
+MCP clients identify themselves with a CIMD URL, so no pre-registration at the upstream IdP is needed: the clients talk
+only to uckslice. The api must be able to reach each client's metadata host over https (add it to the egress allow-list).
+Clients that only support dynamic client registration are not supported; use a static `uck_` token for them.
 
 ## Reverse proxy
 
