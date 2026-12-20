@@ -1,0 +1,100 @@
+<script lang="ts">
+	import { Button, ConfirmPopover, toasts } from '@ruckc/truss-ui';
+	import { jobsApi, type ApiJob } from '../jobs';
+
+	let {
+		job,
+		printers,
+		onchange,
+		ondeleted
+	}: {
+		job: ApiJob;
+		printers: { id: string; name: string }[];
+		onchange?: () => void;
+		ondeleted?: () => void;
+	} = $props();
+
+	let busy = $state(false);
+
+	async function resend(pid: string, name: string) {
+		busy = true;
+		try {
+			await jobsApi.resend(job.id, pid);
+			toasts.success(`Uploaded and selected on ${name}; not started`);
+			onchange?.();
+		} catch (e) {
+			toasts.danger(`Send to ${name} failed: ${e instanceof Error ? e.message : e}`);
+		} finally {
+			busy = false;
+		}
+	}
+
+	async function remove() {
+		try {
+			await jobsApi.remove(job.id);
+			toasts.success(`Job ${job.id} deleted`);
+			ondeleted?.();
+		} catch (e) {
+			toasts.danger(`Delete failed: ${e instanceof Error ? e.message : e}`);
+		}
+	}
+
+	const ready = $derived(job.status === 'done');
+</script>
+
+<div class="actions">
+	<Button size="sm" variant="minimal" href={`/jobs/${job.id}`}>View</Button>
+	{#if ready}
+		<Button
+			size="sm"
+			variant="minimal"
+			href={jobsApi.gcodeUrl(job.id)}
+			download={job.model_name.replace(/\.[^.]+$/, '') + '.gcode'}
+		>
+			Download
+		</Button>
+	{:else}
+		<Button size="sm" variant="minimal" disabled disabledReason="G-code is not ready">
+			Download
+		</Button>
+	{/if}
+	{#each printers as p (p.id)}
+		<Button
+			size="sm"
+			variant="tonal"
+			disabled={!ready || busy}
+			disabledReason="G-code is not ready"
+			onclick={() => resend(p.id, p.name)}
+		>
+			Send to {p.name}
+		</Button>
+	{/each}
+	<ConfirmPopover
+		message={`Delete job ${job.id} and its files?`}
+		confirmLabel="Delete"
+		intent="danger"
+		onconfirm={remove}
+	>
+		{#snippet trigger(props)}
+			<Button
+				size="sm"
+				variant="minimal"
+				intent="danger"
+				disabled={job.status === 'slicing'}
+				disabledReason="Wait for slicing to finish"
+				{...props}
+			>
+				Delete
+			</Button>
+		{/snippet}
+	</ConfirmPopover>
+</div>
+
+<style>
+	.actions {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.25rem;
+		align-items: center;
+	}
+</style>

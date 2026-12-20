@@ -14,7 +14,8 @@
 		"check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
 		"lint": "eslint . && prettier --check .",
 		"format": "prettier --write .",
-		"screenshot": "node scripts/screenshot.mjs"
+		"screenshot": "node scripts/screenshot.mjs",
+		"screenshot:gcode": "node scripts/screenshot-gcode.mjs"
 	},
 	"dependencies": {
 		"@ruckc/truss-ui": "^1.82.0",
