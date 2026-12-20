@@ -1,0 +1,15 @@
+{
+  "type": "machine",
+  "_status": "untested",
+  "_nozzle": 0.2,
+  "nozzle_diameter": [
+    "0.2"
+  ],
+  "printer_variant": "0.2",
+  "max_layer_height": [
+    "0.16"
+  ],
+  "min_layer_height": [
+    "0.04"
+  ]
+}

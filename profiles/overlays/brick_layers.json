@@ -1,0 +1,18 @@
+{
+  "type": "process",
+  "_status": "experimental",
+  "_source": "OrcaSlicer/OrcaSlicer PR #8181 (OPEN, unmerged at 3e1f6ed): option `staggered_perimeters` (coBool, label 'Stagger perimeters'). Confirm the key against the pinned engine build.",
+  "_requires": {
+    "initial_layer_print_height == layer_height": true,
+    "top_surface_line_width == outer_wall_line_width": true,
+    "wall_generator": "arachne",
+    "spiral_mode": "0",
+    "wall_loops >= 2": true,
+    "adaptive layer height": "not supported"
+  },
+  "staggered_perimeters": "1",
+  "wall_generator": "arachne",
+  "spiral_mode": "0",
+  "wall_sequence": "inner wall/outer wall",
+  "only_one_wall_first_layer": "0"
+}
