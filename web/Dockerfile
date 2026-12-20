@@ -1,15 +1,24 @@
-FROM node:22-alpine AS build
+# syntax=docker/dockerfile:1
+# The JS build output is platform independent, so build it on the builder's own architecture
+# (running vite/rollup native binaries under QEMU crashes with exit 132). Only the small
+# production dependency install runs per target platform.
+FROM --platform=$BUILDPLATFORM node:22-alpine AS build
 WORKDIR /app
 COPY package*.json ./
 RUN npm ci
 COPY . .
-RUN npm run build && npm prune --omit=dev
+RUN npm run build
+
+FROM node:22-alpine AS deps
+WORKDIR /app
+COPY package*.json ./
+RUN npm ci --omit=dev --ignore-scripts
 
 FROM node:22-alpine
 WORKDIR /app
 ENV NODE_ENV=production PORT=3000
+COPY --from=deps /app/node_modules ./node_modules
 COPY --from=build /app/build ./build
-COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/package.json .
 EXPOSE 3000
 CMD ["node", "build"]
