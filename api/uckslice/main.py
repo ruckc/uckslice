@@ -17,6 +17,7 @@ from .engine.orca import OrcaAdapter
 from .job_options import decorate_job, prepare as prepare_job_options
 from .jobs import JobQueue
 from .mcp import mount_mcp
+from .printer_status import router as status_router
 from .octoprint_events import OctoPrintWatcher
 from .profile_editor import EditorError, ProfileEditor
 from .profiles import ProfileStore
@@ -70,6 +71,7 @@ def create_app(settings: Settings | None = None, engine: EngineAdapter | None = 
     app.include_router(push.router)
     app.include_router(settings_router)  # /api/settings/*  (#22)
     app.include_router(derived_router)  # /api/derived-profiles/*  (#23)
+    app.include_router(status_router)  # /api/printers/{id}/status  (#25)
 
     def printer_view(st, pid):
         p = st.printers[pid]

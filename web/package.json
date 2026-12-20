@@ -17,6 +17,7 @@
 		"screenshot": "node scripts/screenshot.mjs",
 		"screenshot:notifications": "node scripts/screenshot-notifications.mjs",
 		"screenshot:gcode": "node scripts/screenshot-gcode.mjs",
+		"screenshot:printers": "node scripts/screenshot-printers.mjs",
 		"screenshot:settings": "node scripts/screenshot-settings.mjs"
 	},
 	"dependencies": {

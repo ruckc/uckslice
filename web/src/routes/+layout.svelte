@@ -3,6 +3,7 @@
 	import { AppShell, Button, NavList, Toaster } from '@ruckc/truss-ui';
 	import { page } from '$app/state';
 	import { onMount } from 'svelte';
+	import { openRequests, poll, refreshOpenRequests } from '../lib/operator.svelte';
 	import { canInstall, initInstallPrompt, onInstallChange, promptInstall } from '../lib/pwa';
 
 	let { children } = $props();
@@ -13,6 +14,10 @@
 		initInstallPrompt();
 		installable = canInstall();
 		return onInstallChange(() => (installable = canInstall()));
+	});
+	onMount(() => {
+		void refreshOpenRequests();
+		return poll(refreshOpenRequests);
 	});
 	onMount(async () => {
 		try {
@@ -31,6 +36,11 @@
 		{ label: 'Slice', href: '/', current: path === '/' },
 		{ label: 'Jobs', href: '/jobs', current: path.startsWith('/jobs') },
 		{ label: 'Profiles', href: '/profiles', current: path.startsWith('/profiles') },
+		{
+			label: openRequests.count ? `Printers (${openRequests.count})` : 'Printers',
+			href: '/printers',
+			current: path.startsWith('/printers')
+		},
 		{
 			label: 'Notifications',
 			href: '/settings/notifications',
