@@ -63,7 +63,7 @@ The UI nav links to both OctoPrint instances.
 | `api/` | FastAPI backend, Orca engine adapter, OctoPrint client, tests |
 | `profiles/` | Layered printer, nozzle and filament profiles; `compose.py`, `validate.py` |
 | `engine/orca/` | Multi-stage Dockerfile that builds OrcaSlicer with brick layers; test slice script |
-| `deploy/` | nginx front config and the rprox route |
+| `deploy/pi/` | Copy of the Pi compose file (source of truth is `/home/ruckc/compose.yaml`) |
 | `.github/workflows/` | `orca-engine` (rebuilt only when the Orca pin changes) and `app-images` |
 
 ## Images
@@ -74,12 +74,22 @@ Built by GitHub Actions, multi-arch (amd64 and arm64), published publicly to ghc
 
 ## Deploy (Pi, root path behind rprox)
 
-1. Add the route in `deploy/rprox-route.toml` to the rprox config in `/home/ruckc/compose.yaml`
-   and recreate `rprox`.
-2. In a new directory on the Pi with `docker-compose.yml` and `deploy/nginx.conf`:
-   `docker compose pull && docker compose up -d`.
-3. Open `http://192.168.23.78/`, then set each printer's OctoPrint API key
-   (`PUT /api/printers/{id}`); keys are stored encrypted.
+uckslice is part of the Pi's single compose project (`/home/ruckc/compose.yaml`, project `ruckc`;
+a copy is kept in `deploy/pi/compose.yaml`) next to `rprox`, `ender5` and `a350`. The `uckslice`
+profile adds `uckslice-api`, `uckslice-web` and an nginx front named `uckslice`; `rprox` routes
+`/` to it (longest-prefix, so `/ender5` and `/a350` still win). The API reaches OctoPrint
+directly at `http://ender5` and `http://a350` on the `octoprint` network.
+
+```sh
+P="--profile ender5 --profile a350 --profile uckslice"
+docker compose $P pull uckslice-api uckslice-web
+docker compose $P up -d uckslice-api uckslice-web uckslice
+# rprox config changes need an explicit recreate (and --no-build, its pull_policy is build):
+docker compose $P up -d --no-build --force-recreate --no-deps reverse-proxy
+```
+
+Then open `http://192.168.23.78/` and set each printer's OctoPrint API key
+(`PUT /api/printers/{id}`); keys are stored encrypted.
 
 ## Brick layers
 

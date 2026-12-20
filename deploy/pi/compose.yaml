@@ -1,0 +1,151 @@
+services:
+  reverse-proxy:
+    # Built locally: the published ghcr.io/ruckc/rprox image is amd64-only.
+    image: rprox:v0.1.0
+    build: https://github.com/ruckc/rprox.git#v0.1.0
+    pull_policy: build
+    container_name: rprox
+    restart: unless-stopped
+    profiles:
+      - ender5
+      - a350
+      - uckslice
+    command: ["--config", "/etc/rprox/rprox.toml"]
+    configs:
+      - source: rprox
+        target: /etc/rprox/rprox.toml
+    ports:
+      - "80:8080"
+    networks:
+      - public
+      - octoprint
+  ender5:
+    image: ghcr.io/octoprint/octoprint:latest
+    container_name: ender5
+    restart: unless-stopped
+    profiles:
+      - ender5
+    devices:
+      - /dev/video0:/dev/video0
+    volumes:
+      - ender5:/octoprint
+      - /dev:/dev
+    device_cgroup_rules:
+      - c 166:* rmw # ttyACM* only (ender5 is ttyACM0)
+    environment:
+      - OCTOPRINT_REVERSE_PROXY_SUBPATH=/ender5
+      - ENABLE_MJPG_STREAMER=true
+      - CAMERA_V4L2_OPTIONS=-r 1280x720 -f 15 -m MJPEG
+    networks:
+      - octoprint
+  a350:
+    image: ghcr.io/octoprint/octoprint:latest
+    container_name: a350
+    restart: unless-stopped
+    profiles:
+      - a350
+    volumes:
+      - a350:/octoprint
+      - /dev:/dev
+    device_cgroup_rules:
+      - c 188:* rmw # ttyUSB* only (a350 is ttyUSB0)
+    environment:
+      - OCTOPRINT_REVERSE_PROXY_SUBPATH=/a350
+      # - ENABLE_MJPG_STREAMER=true
+      # - CAMERA_V4L2_OPTIONS=-r 1280x720 -f 15 -m MJPEG
+    networks:
+      - octoprint
+  uckslice-api:
+    image: ghcr.io/ruckc/uckslice-api:latest
+    container_name: uckslice-api
+    restart: unless-stopped
+    profiles:
+      - uckslice
+    volumes:
+      - uckslice-data:/data
+    networks:
+      - uckslice
+      - octoprint  # reach http://ender5 and http://a350 directly
+  uckslice-web:
+    image: ghcr.io/ruckc/uckslice-web:latest
+    container_name: uckslice-web
+    restart: unless-stopped
+    profiles:
+      - uckslice
+    environment:
+      - BODY_SIZE_LIMIT=200M
+    networks:
+      - uckslice
+  uckslice:
+    # nginx front: / -> web, /api -> api. rprox routes "/" here.
+    image: nginx:alpine
+    container_name: uckslice
+    restart: unless-stopped
+    profiles:
+      - uckslice
+    configs:
+      - source: uckslice-nginx
+        target: /etc/nginx/conf.d/default.conf
+    depends_on:
+      - uckslice-api
+      - uckslice-web
+    networks:
+      - uckslice
+      - octoprint
+volumes:
+  ender5:
+  a350:
+  uckslice-data:
+
+networks:
+  public:
+  octoprint:
+  uckslice:
+
+configs:
+  rprox:
+    content: |
+      listen = "0.0.0.0:8080"
+
+      [timeouts]
+      # Generous, so slow gcode uploads aren't cut off
+      # (matches the 15m haproxy timeout inside the OctoPrint image).
+      response_header = "15m"
+      idle = "15m"
+
+      [[routes]]
+      name = "ender5"
+      path = "/ender5"
+      strip_prefix = true
+      preserve_host = true
+      upstream = "http://ender5:80"
+
+      [routes.headers.request_set]
+      X-Script-Name = "/ender5"
+
+      [[routes]]
+      name = "a350"
+      path = "/a350"
+      strip_prefix = true
+      preserve_host = true
+      upstream = "http://a350:80"
+
+      [routes.headers.request_set]
+      X-Script-Name = "/a350"
+
+      # uckslice at the root path. Longest-prefix wins, so /ender5 and /a350 still match first.
+      [[routes]]
+      name = "uckslice"
+      path = "/"
+      strip_prefix = false
+      preserve_host = true
+      upstream = "http://uckslice:80"
+
+  uckslice-nginx:
+    content: |
+      server {
+        listen 80;
+        client_max_body_size 200m;
+        location /api/ { proxy_pass http://uckslice-api:8000; proxy_read_timeout 600s; }
+        location / { proxy_pass http://uckslice-web:3000; proxy_set_header Host $$host; }
+      }
