@@ -1,0 +1,13 @@
+# Printer definitions. API keys are NOT stored here; set them via PUT /api/printers/{id}
+# (stored Fernet-encrypted in the SQLite DB).
+printers:
+  - id: ender5
+    name: Creality Ender 5
+    bed: {x: 230, y: 225, z: 300}
+    octoprint_url: http://192.168.23.78/ender5
+    nozzles: ["0.4"]
+  - id: a350
+    name: Snapmaker 2.0 A350
+    bed: {x: 320, y: 350, z: 325}
+    octoprint_url: http://192.168.23.78/a350
+    nozzles: ["0.4"]

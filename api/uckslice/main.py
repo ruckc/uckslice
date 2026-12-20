@@ -1,0 +1,141 @@
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+import yaml
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
+from pydantic import BaseModel
+
+from . import octoprint
+from .config import Settings
+from .crypto import SecretBox
+from .db import DB
+from .engine.base import EngineAdapter
+from .engine.orca import OrcaAdapter
+from .jobs import JobQueue
+from .profiles import ProfileStore
+
+
+class PrinterUpdate(BaseModel):
+    octoprint_url: str | None = None
+    api_key: str | None = None  # write-only; never returned
+
+
+def create_app(settings: Settings | None = None, engine: EngineAdapter | None = None) -> FastAPI:
+    s = settings or Settings.from_env()
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        s.data_dir.mkdir(parents=True, exist_ok=True)
+        app.state.s = s
+        app.state.db = DB(s.data_dir / "uckslice.db")
+        app.state.box = SecretBox(s.secret_key, s.secret_file)
+        app.state.printers = {p["id"]: p for p in yaml.safe_load(s.printers_file.read_text())["printers"]}
+        app.state.profiles = ProfileStore(s.profiles_dir)
+        eng = engine or OrcaAdapter(s.orca_bin, s.orca_xvfb)
+        app.state.queue = JobQueue(app.state.db, eng, app.state.profiles, s.data_dir)
+        app.state.queue.start()
+        yield
+        app.state.queue.stop()
+
+    app = FastAPI(title="uckslice", lifespan=lifespan)
+
+    def printer_view(st, pid):
+        p = st.printers[pid]
+        cfg = st.db.one("SELECT * FROM printer_cfg WHERE id=?", (pid,)) or {}
+        return {"id": pid, "name": p["name"], "bed": p["bed"], "nozzles": p.get("nozzles", []),
+                "octoprint_url": cfg.get("octoprint_url") or p.get("octoprint_url"),
+                "has_api_key": bool(cfg.get("api_key_enc"))}
+
+    def get_printer(request: Request, pid: str):
+        if pid not in request.app.state.printers:
+            raise HTTPException(404, "unknown printer")
+        return pid
+
+    @app.get("/api/printers")
+    def list_printers(request: Request):
+        st = request.app.state
+        return [printer_view(st, pid) for pid in st.printers]
+
+    @app.get("/api/printers/{pid}")
+    def printer(request: Request, pid: str = Depends(get_printer)):
+        return printer_view(request.app.state, pid)
+
+    @app.put("/api/printers/{pid}")
+    def update_printer(body: PrinterUpdate, request: Request, pid: str = Depends(get_printer)):
+        st = request.app.state
+        cur = st.db.one("SELECT * FROM printer_cfg WHERE id=?", (pid,)) or {}
+        url = body.octoprint_url if body.octoprint_url is not None else cur.get("octoprint_url")
+        enc = st.box.encrypt(body.api_key) if body.api_key else cur.get("api_key_enc")
+        st.db.execute("INSERT INTO printer_cfg(id,octoprint_url,api_key_enc) VALUES(?,?,?) "
+                      "ON CONFLICT(id) DO UPDATE SET octoprint_url=excluded.octoprint_url, "
+                      "api_key_enc=excluded.api_key_enc", (pid, url, enc))
+        return printer_view(st, pid)
+
+    @app.get("/api/profiles")
+    def profiles(request: Request):
+        return request.app.state.profiles.listing()
+
+    @app.post("/api/jobs", status_code=202)
+    def create_job(request: Request, model: UploadFile = File(...), printer: str = Form(...),
+                   nozzle: str = Form(...), filament: str = Form(...), brick_layers: bool = Form(False)):
+        st = request.app.state
+        if printer not in st.printers:
+            raise HTTPException(422, "unknown printer")
+        name = Path(model.filename or "model.stl").name
+        cur = st.db.execute("INSERT INTO jobs(printer,nozzle,filament,brick_layers,model_name,status) "
+                            "VALUES(?,?,?,?,?, 'queued')", (printer, nozzle, filament, int(brick_layers), name))
+        jid = cur.lastrowid
+        d = st.s.data_dir / "jobs" / str(jid)
+        d.mkdir(parents=True, exist_ok=True)
+        mp = d / name
+        with open(mp, "wb") as f:
+            while chunk := model.file.read(1 << 20):
+                f.write(chunk)
+        st.db.execute("UPDATE jobs SET model_path=? WHERE id=?", (str(mp), jid))
+        st.queue.submit(jid)
+        return job_view(st, jid)
+
+    def job_view(st, jid):
+        j = st.db.one("SELECT * FROM jobs WHERE id=?", (jid,))
+        if not j:
+            raise HTTPException(404, "no such job")
+        for k in ("model_path", "gcode_path"):
+            j.pop(k)
+        j["brick_layers"] = bool(j["brick_layers"])
+        j["sent"] = bool(j["sent"])
+        return j
+
+    @app.get("/api/jobs")
+    def list_jobs(request: Request):
+        st = request.app.state
+        return [job_view(st, r["id"]) for r in st.db.all("SELECT id FROM jobs ORDER BY id DESC")]
+
+    @app.get("/api/jobs/{jid}")
+    def get_job(jid: int, request: Request):
+        return job_view(request.app.state, jid)
+
+    @app.post("/api/jobs/{jid}/send")
+    def send_job(jid: int, request: Request):
+        st = request.app.state
+        j = st.db.one("SELECT * FROM jobs WHERE id=?", (jid,))
+        if not j:
+            raise HTTPException(404, "no such job")
+        if j["status"] != "done":
+            raise HTTPException(409, f"job is {j['status']}, not done")
+        cfg = st.db.one("SELECT * FROM printer_cfg WHERE id=?", (j["printer"],)) or {}
+        url = cfg.get("octoprint_url") or st.printers[j["printer"]].get("octoprint_url")
+        if not cfg.get("api_key_enc") or not url:
+            raise HTTPException(409, "printer has no OctoPrint URL/API key configured")
+        key = st.box.decrypt(cfg["api_key_enc"])
+        try:
+            octoprint.upload_gcode(url, key, Path(j["gcode_path"]), Path(j["model_name"]).stem + ".gcode")
+        except octoprint.OctoPrintError as e:
+            raise HTTPException(502, str(e))
+        st.db.execute("UPDATE jobs SET sent=1 WHERE id=?", (jid,))
+        return job_view(st, jid)
+
+    return app
+
+
+def app_factory() -> FastAPI:
+    return create_app()

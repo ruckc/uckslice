@@ -1,0 +1,57 @@
+"""Single-worker job queue: one slice at a time."""
+import queue
+import threading
+from pathlib import Path
+
+from .db import DB
+from .engine.base import EngineAdapter, SliceError, SliceRequest
+from .profiles import ProfileError, ProfileStore
+
+
+class JobQueue:
+    def __init__(self, db: DB, engine: EngineAdapter, profiles: ProfileStore, data_dir: Path):
+        self.db, self.engine, self.profiles, self.data_dir = db, engine, profiles, data_dir
+        self.q: queue.Queue[int | None] = queue.Queue()
+        self.thread = threading.Thread(target=self._run, daemon=True)
+
+    def start(self):
+        # re-queue work interrupted by a restart
+        for r in self.db.all("SELECT id FROM jobs WHERE status IN ('queued','slicing') ORDER BY id"):
+            self.db.execute("UPDATE jobs SET status='queued' WHERE id=?", (r["id"],))
+            self.q.put(r["id"])
+        self.thread.start()
+
+    def stop(self):
+        self.q.put(None)
+        self.thread.join(timeout=5)
+
+    def submit(self, job_id: int):
+        self.q.put(job_id)
+
+    def _run(self):
+        while (jid := self.q.get()) is not None:
+            try:
+                self._process(jid)
+            except Exception as e:  # never kill the worker
+                self._fail(jid, f"internal error: {e}")
+
+    def _fail(self, jid, msg):
+        self.db.execute("UPDATE jobs SET status='failed', error=?, finished_at=CURRENT_TIMESTAMP WHERE id=?", (msg, jid))
+
+    def _process(self, jid: int):
+        job = self.db.one("SELECT * FROM jobs WHERE id=?", (jid,))
+        if not job:
+            return
+        self.db.execute("UPDATE jobs SET status='slicing' WHERE id=?", (jid,))
+        try:
+            prof = self.profiles.resolve(job["printer"], job["nozzle"], job["filament"])
+        except ProfileError as e:
+            return self._fail(jid, str(e))
+        overrides = {"brick_layers": "1"} if job["brick_layers"] else {}
+        req = SliceRequest(Path(job["model_path"]), self.data_dir / "jobs" / str(jid) / "out", prof, overrides)
+        try:
+            res = self.engine.slice(req)
+        except SliceError as e:
+            return self._fail(jid, str(e))
+        self.db.execute("UPDATE jobs SET status='done', gcode_path=?, log=?, finished_at=CURRENT_TIMESTAMP WHERE id=?",
+                        (str(res.gcode_path), res.log[-5000:], jid))

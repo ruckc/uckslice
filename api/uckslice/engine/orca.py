@@ -1,0 +1,53 @@
+"""OrcaSlicer CLI adapter. See https://www.orcaslicer.com/wiki/cli/cli_mode
+
+Invocation: [xvfb-run -a] ORCA_BIN --load-settings "machine.json;process.json"
+            --load-filaments filament.json --slice 0 --outputdir DIR model
+"""
+import json
+import subprocess
+import tempfile
+from pathlib import Path
+
+from ..profiles import deep_merge
+from .base import EngineAdapter, SliceError, SliceRequest, SliceResult
+
+
+class OrcaAdapter(EngineAdapter):
+    name = "orca"
+
+    def __init__(self, bin_path: str, xvfb: bool = False, timeout: int = 1800):
+        self.bin = bin_path
+        self.xvfb = xvfb
+        self.timeout = timeout
+
+    def build_command(self, machine: Path, process: Path, filament: Path, model: Path, outdir: Path) -> list[str]:
+        cmd = [self.bin, "--load-settings", f"{machine};{process}", "--load-filaments", str(filament),
+               "--slice", "0", "--outputdir", str(outdir), str(model)]
+        if self.xvfb:
+            cmd = ["xvfb-run", "-a"] + cmd
+        return cmd
+
+    def slice(self, req: SliceRequest) -> SliceResult:
+        req.output_dir.mkdir(parents=True, exist_ok=True)
+        p = req.profile
+        # Overrides go into a temp COPY of the process profile; originals are never touched.
+        process = deep_merge(p.process, {k: v for k, v in req.overrides.items()})
+        with tempfile.TemporaryDirectory(prefix="uckslice-prof-") as td:
+            td = Path(td)
+            files = {}
+            for n, d in (("machine", p.machine), ("process", process), ("filament", p.filament)):
+                files[n] = td / f"{n}.json"
+                files[n].write_text(json.dumps(d))
+            cmd = self.build_command(files["machine"], files["process"], files["filament"],
+                                     req.model_path, req.output_dir)
+            try:
+                proc = subprocess.run(cmd, capture_output=True, text=True, timeout=self.timeout)
+            except (OSError, subprocess.TimeoutExpired) as e:
+                raise SliceError(f"failed to run slicer: {e}")
+        log = (proc.stdout or "") + (proc.stderr or "")
+        if proc.returncode != 0:
+            raise SliceError(f"slicer exited {proc.returncode}: {log[-2000:]}")
+        gcodes = sorted(req.output_dir.glob("*.gcode"))
+        if not gcodes:
+            raise SliceError(f"slicer produced no .gcode: {log[-2000:]}")
+        return SliceResult(gcodes[0], log)
