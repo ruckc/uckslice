@@ -1,4 +1,5 @@
 """Single-worker job queue: one slice at a time."""
+import json
 import queue
 import threading
 from pathlib import Path
@@ -6,18 +7,20 @@ from pathlib import Path
 from .db import DB
 from .engine.base import EngineAdapter, SliceError, SliceRequest
 from .profiles import ProfileError, ProfileStore
+from .settings_api import apply_to_profile, load_catalog
 
 
 class JobQueue:
     def __init__(self, db: DB, engine: EngineAdapter, profiles: ProfileStore, data_dir: Path):
         self.db, self.engine, self.profiles, self.data_dir = db, engine, profiles, data_dir
+        self.notifier = None  # PushService; set by the app (optional)
         self.q: queue.Queue[int | None] = queue.Queue()
         self.thread = threading.Thread(target=self._run, daemon=True)
 
     def start(self):
         # re-queue work interrupted by a restart
         for r in self.db.all("SELECT id FROM jobs WHERE status IN ('queued','slicing') ORDER BY id"):
-            self.db.execute("UPDATE jobs SET status='queued' WHERE id=%s", (r["id"],))
+            self.db.execute("UPDATE jobs SET status='queued' WHERE id=?", (r["id"],))
             self.q.put(r["id"])
         self.thread.start()
 
@@ -36,22 +39,36 @@ class JobQueue:
                 self._fail(jid, f"internal error: {e}")
 
     def _fail(self, jid, msg):
-        self.db.execute("UPDATE jobs SET status='failed', error=%s, finished_at=now() WHERE id=%s", (msg, jid))
+        self.db.execute("UPDATE jobs SET status='failed', error=?, finished_at=CURRENT_TIMESTAMP WHERE id=?", (msg, jid))
+        self._notify("slice_failed", "Slice failed", jid, msg[:200])
+
+    def _notify(self, event, title, jid, body=""):
+        if not self.notifier:
+            return
+        j = self.db.one("SELECT model_name FROM jobs WHERE id=?", (jid,)) or {}
+        self.notifier.notify(event, title, f"{j.get('model_name', '')} {body}".strip(), f"/jobs/{jid}", f"job-{jid}")
 
     def _process(self, jid: int):
-        job = self.db.one("SELECT * FROM jobs WHERE id=%s", (jid,))
+        job = self.db.one("SELECT * FROM jobs WHERE id=?", (jid,))
         if not job:
             return
-        self.db.execute("UPDATE jobs SET status='slicing' WHERE id=%s", (jid,))
+        self.db.execute("UPDATE jobs SET status='slicing' WHERE id=?", (jid,))
         try:
             prof = self.profiles.resolve(job["printer"], job["nozzle"], job["filament"], bool(job["brick_layers"]))
         except ProfileError as e:
             return self._fail(jid, str(e))
         overrides = {}
+        eff = json.loads(job.get("effective_overrides") or "{}")  # derived chain + per-job overrides (#22/#23)
+        if eff:
+            try:
+                prof = apply_to_profile(load_catalog(self.profiles.root), prof, eff)
+            except (KeyError, OSError, ValueError) as e:
+                return self._fail(jid, f"cannot apply overrides: {e}")
         req = SliceRequest(Path(job["model_path"]), self.data_dir / "jobs" / str(jid) / "out", prof, overrides)
         try:
             res = self.engine.slice(req)
         except SliceError as e:
             return self._fail(jid, str(e))
-        self.db.execute("UPDATE jobs SET status='done', gcode_path=%s, log=%s, finished_at=now() WHERE id=%s",
+        self.db.execute("UPDATE jobs SET status='done', gcode_path=?, log=?, finished_at=CURRENT_TIMESTAMP WHERE id=?",
                         (str(res.gcode_path), res.log[-5000:], jid))
+        self._notify("slice_finished", "Slice finished", jid)

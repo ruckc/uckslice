@@ -1,0 +1,229 @@
+"""Slicing + send-to-printer MCP tools (same data paths as the REST API)."""
+import asyncio
+import base64
+import binascii
+import re
+from pathlib import Path
+
+from mcp.server.mcpserver.exceptions import ToolError
+
+from .. import octoprint, readiness
+from .common import Deps, ann, printer_conn
+
+MAX_MODEL_BYTES = 200 * 1024 * 1024
+MODEL_EXTS = {".stl", ".3mf", ".obj", ".step", ".stp"}
+
+
+def models_dir(st) -> Path:
+    """Server-side model references are resolved inside this directory only."""
+    return st.s.data_dir / "models"
+
+
+def job_view(st, jid: int) -> dict:
+    j = st.db.one("SELECT * FROM jobs WHERE id=?", (jid,))
+    if not j:
+        raise ToolError(f"no such job {jid}")
+    j.pop("model_path"), j.pop("gcode_path")
+    j["brick_layers"] = bool(j["brick_layers"])
+    j["sent"] = bool(j["sent"])
+    return j
+
+
+def _read_model(st, model_base64: str | None, model_filename: str | None, model_ref: str | None) -> tuple[str, bytes]:
+    if bool(model_base64) == bool(model_ref):
+        raise ToolError("provide exactly one of model_base64 (with model_filename) or model_ref")
+    if model_ref:
+        root = models_dir(st).resolve()
+        p = (root / model_ref).resolve()
+        if root not in p.parents or not p.is_file():
+            raise ToolError(f"model_ref {model_ref!r} not found under the server models directory")
+        return p.name, p.read_bytes()
+    name = Path(model_filename or "").name
+    if not name:
+        raise ToolError("model_filename is required with model_base64")
+    try:
+        data = base64.b64decode(model_base64, validate=True)
+    except (binascii.Error, ValueError):
+        raise ToolError("model_base64 is not valid base64")
+    return name, data
+
+
+def gcode_preview(path: Path) -> dict:
+    """Summary of a G-code file: slicer-comment metadata plus layer/feature stats and XY/Z bounding box."""
+    size = path.stat().st_size
+    meta: dict = {}
+    pats = {
+        "estimated_time": r";\s*estimated printing time[^=]*=\s*(.+)",
+        "filament_used_mm": r";\s*(?:total )?filament used \[mm\]\s*=\s*(.+)",
+        "filament_used_g": r";\s*(?:total )?filament used \[g\]\s*=\s*(.+)",
+        "filament_cost": r";\s*(?:total )?filament cost\s*=\s*(.+)",
+        "slicer_layer_count": r";\s*total layer number:\s*(\d+)",
+    }
+    with open(path, "rb") as f:
+        head = f.read(200_000).decode("utf-8", "replace")
+        f.seek(max(0, size - 200_000))
+        tail = f.read().decode("utf-8", "replace")
+    for k, pat in pats.items():
+        m = re.search(pat, head + "\n" + tail, re.I)
+        if m:
+            meta[k] = m.group(1).strip()
+    layers = 0
+    feature_moves: dict[str, int] = {}
+    feature = None
+    x = y = z = None
+    lo = [None, None, None]
+    hi = [None, None, None]
+    layer_z: list[float] = []
+    for line in path.read_text(errors="replace").splitlines():
+        if line.startswith(";"):
+            if line.startswith((";LAYER_CHANGE",)):
+                layers += 1
+            elif line.startswith(";Z:"):
+                try:
+                    layer_z.append(float(line[3:]))
+                except ValueError:
+                    pass
+            elif line.startswith(";TYPE:"):
+                feature = line[6:].strip()
+            continue
+        code = line.split(";", 1)[0].split()
+        if not code or code[0] not in ("G0", "G1"):
+            continue
+        vals = {t[0]: t[1:] for t in code[1:] if len(t) > 1}
+        try:
+            if "X" in vals: x = float(vals["X"])
+            if "Y" in vals: y = float(vals["Y"])
+            if "Z" in vals: z = float(vals["Z"])
+        except ValueError:
+            continue
+        if "E" in vals and code[0] == "G1" and not vals["E"].startswith("-"):
+            feature_moves[feature or "unknown"] = feature_moves.get(feature or "unknown", 0) + 1
+            for i, v in enumerate((x, y, z)):
+                if v is not None:
+                    lo[i] = v if lo[i] is None else min(lo[i], v)
+                    hi[i] = v if hi[i] is None else max(hi[i], v)
+    bbox = None if None in lo else {"min": dict(zip("xyz", lo)), "max": dict(zip("xyz", hi)),
+                                    "size": {a: round(h - l, 3) for a, l, h in zip("xyz", lo, hi)}}
+    return {"size_bytes": size, **meta, "layer_count": layers or meta.get("slicer_layer_count"),
+            "layer_heights": {"first": layer_z[0], "last": layer_z[-1]} if layer_z else None,
+            "extrusion_moves_by_feature": feature_moves, "bounding_box": bbox}
+
+
+def register(mcp, deps: Deps) -> None:
+    @mcp.tool(title="List printers", annotations=ann("List printers", read_only=True, idempotent=True))
+    def list_printers() -> list[dict]:
+        """List configured printers (id, name, bed size, nozzles, API key set, and readiness: needs_reset|ready with the
+        human-declared loaded filament and nozzle)."""
+        st = deps.st
+        out = []
+        for pid, p in st.printers.items():
+            cfg = st.db.one("SELECT * FROM printer_cfg WHERE id=?", (pid,)) or {}
+            out.append({"id": pid, "name": p["name"], "bed": p["bed"], "nozzles": p.get("nozzles", []),
+                        "public_path": p.get("public_path"), "has_api_key": bool(cfg.get("api_key_enc")),
+                        "readiness": readiness.get_readiness(pid, st.db)})
+        return out
+
+    @mcp.tool(title="List profiles", annotations=ann("List slicing profiles", read_only=True, idempotent=True))
+    def list_profiles() -> dict:
+        """List valid printer/nozzle/filament ids for submit_slice_job, plus profile fragments and derived profiles."""
+        st = deps.st
+        out = dict(st.profiles.listing())
+        try:
+            out["fragments"] = st.editor.list()
+        except Exception:
+            out["fragments"] = []
+        out["derived"] = []  # derived profiles (e.g. tree-support variants) appear here once supported
+        return out
+
+    @mcp.tool(title="Upload model",
+              annotations=ann("Upload model", destructive=False, idempotent=True, open_world=False))
+    def upload_model(model_base64: str, model_filename: str) -> dict:
+        """Store a model (STL/3MF/OBJ/STEP, base64) on the server; returns a model_ref for submit_slice_job."""
+        st = deps.st
+        name, data = _read_model(st, model_base64, model_filename, None)
+        if Path(name).suffix.lower() not in MODEL_EXTS:
+            raise ToolError(f"unsupported model type; expected one of {sorted(MODEL_EXTS)}")
+        if len(data) > MAX_MODEL_BYTES or not data:
+            raise ToolError("model is empty or larger than 200 MB")
+        d = models_dir(st)
+        d.mkdir(parents=True, exist_ok=True)
+        (d / name).write_bytes(data)
+        return {"model_ref": name, "size_bytes": len(data)}
+
+    @mcp.tool(title="Submit slice job",
+              annotations=ann("Submit slice job", destructive=False, idempotent=False, open_world=False))
+    def submit_slice_job(printer: str, nozzle: str, filament: str, brick_layers: bool,
+                         model_base64: str | None = None, model_filename: str | None = None,
+                         model_ref: str | None = None) -> dict:
+        """Queue a slice. ALL options are explicit (no defaults): printer, nozzle, filament, brick_layers.
+        Provide the model either as model_base64 + model_filename (e.g. part.stl), or model_ref (from upload_model, or a file
+        name already in the server's models directory). Returns the job; poll with get_job. Does not touch any printer."""
+        st = deps.st
+        if printer not in st.printers:
+            raise ToolError(f"unknown printer {printer!r}; known: {sorted(st.printers)}")
+        name, data = _read_model(st, model_base64, model_filename, model_ref)
+        if Path(name).suffix.lower() not in MODEL_EXTS:
+            raise ToolError(f"unsupported model type; expected one of {sorted(MODEL_EXTS)}")
+        if len(data) > MAX_MODEL_BYTES or not data:
+            raise ToolError("model is empty or larger than 200 MB")
+        jid = st.db.insert("INSERT INTO jobs(printer,nozzle,filament,brick_layers,model_name,status) "
+                            "VALUES(?,?,?,?,?, 'queued') RETURNING id", (printer, nozzle, filament, bool(brick_layers), name))
+        d = st.s.data_dir / "jobs" / str(jid)
+        d.mkdir(parents=True, exist_ok=True)
+        mp = d / name
+        mp.write_bytes(data)
+        st.db.execute("UPDATE jobs SET model_path=? WHERE id=?", (str(mp), jid))
+        st.queue.submit(jid)
+        return job_view(st, jid)
+
+    @mcp.tool(title="Get job", annotations=ann("Get slice job", read_only=True, idempotent=True))
+    def get_job(job_id: int, include_log: bool = False) -> dict:
+        """Get a slice job's status (queued/slicing/done/failed), options and error. Optionally the slicer log."""
+        st = deps.st
+        j = job_view(st, job_id)
+        if not include_log:
+            j.pop("log", None)
+        return j
+
+    @mcp.tool(title="List jobs", annotations=ann("List slice jobs", read_only=True, idempotent=True))
+    def list_jobs(limit: int = 20) -> list[dict]:
+        """List the most recent slice jobs (newest first), without logs."""
+        st = deps.st
+        limit = max(1, min(limit, 200))
+        rows = st.db.all("SELECT id FROM jobs ORDER BY id DESC LIMIT ?", (limit,))
+        return [{k: v for k, v in job_view(st, r["id"]).items() if k != "log"} for r in rows]
+
+    @mcp.tool(title="Get G-code preview", annotations=ann("Get G-code preview", read_only=True, idempotent=True))
+    def get_gcode_preview(job_id: int) -> dict:
+        """Summary of a finished job's G-code: layer count, per-feature extrusion stats, bounding box, print time
+        and filament estimates, plus gcode_url to download the full file. No rendering."""
+        st = deps.st
+        j = st.db.one("SELECT * FROM jobs WHERE id=?", (job_id,))
+        if not j:
+            raise ToolError(f"no such job {job_id}")
+        if j["status"] != "done" or not j["gcode_path"] or not Path(j["gcode_path"]).is_file():
+            raise ToolError(f"job is {j['status']}, not done")
+        return {"job_id": job_id, "filename": Path(j["model_name"]).stem + ".gcode",
+                "gcode_url": f"/api/jobs/{job_id}/gcode", **gcode_preview(Path(j["gcode_path"]))}
+
+    @mcp.tool(title="Send job to printer",
+              annotations=ann("Send job G-code to printer (upload + select only)", destructive=False,
+                              idempotent=True, open_world=True))
+    async def send_job_to_printer(job_id: int, printer: str | None = None) -> dict:
+        """Upload a finished job's G-code to a printer's OctoPrint and SELECT it. This NEVER starts a print;
+        use start_print (which needs confirm) for that. printer defaults to the job's own printer."""
+        st = deps.st
+        j = st.db.one("SELECT * FROM jobs WHERE id=?", (job_id,))
+        if not j:
+            raise ToolError(f"no such job {job_id}")
+        if j["status"] != "done" or not j["gcode_path"] or not Path(j["gcode_path"]).is_file():
+            raise ToolError(f"job is {j['status']}, not done")
+        pid = printer or j["printer"]
+        url, key = printer_conn(st, pid)
+        fname = Path(j["model_name"]).stem + ".gcode"
+        try:
+            await asyncio.to_thread(octoprint.upload_gcode, url, key, Path(j["gcode_path"]), fname)
+        except octoprint.OctoPrintError as e:
+            raise ToolError(str(e))
+        st.db.execute("UPDATE jobs SET sent=TRUE WHERE id=?", (job_id,))
+        return {"job_id": job_id, "printer": pid, "file": fname, "uploaded": True, "selected": True, "printing": False}

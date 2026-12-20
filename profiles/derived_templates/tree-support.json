@@ -1,0 +1,10 @@
+{
+  "name": "Tree support",
+  "description": "Automatic tree supports (organic style) instead of normal grid supports.",
+  "brick_layers": false,
+  "overrides": {
+    "enable_support": true,
+    "support_type": "tree(auto)",
+    "support_style": "organic"
+  }
+}

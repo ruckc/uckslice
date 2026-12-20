@@ -1,0 +1,11 @@
+{
+  "name": "Strong",
+  "description": "Brick layers with 4 walls, thicker shells and denser infill for load-bearing parts.",
+  "brick_layers": true,
+  "overrides": {
+    "wall_loops": 4,
+    "top_shell_layers": 6,
+    "bottom_shell_layers": 5,
+    "sparse_infill_density": "25%"
+  }
+}

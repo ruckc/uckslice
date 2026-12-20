@@ -77,3 +77,43 @@ Preconditions enforced by the PR's GUI (and by `validate.py`): `initial_layer_pr
 (inner-outer-inner is disabled by the PR) and `only_one_wall_first_layer = 0` (known flow bug). Use `wall_loops >= 2` (<= 1 wall has nothing to stagger).
 Known issues (alpha): hole perimeters not staggered; wall slope ignored; multi-height objects only handle the tallest.
 The key name is from the PR source; confirm it against the pinned build's exported config before shipping.
+
+## Settings catalog (issue #22)
+
+`settings_catalog.json` is the machine-readable list of Orca settings the UI/API expose: per key `label`, `tooltip`,
+`category`/`group` (Orca's page and option-group layout from `Tab.cpp`), `type` (`bool|int|float|percent|string|enum|list`),
+`vector` (Orca stores it as an array), `enum` values+labels, `min`/`max`, `unit`, `default`, `scope`
+(`process|filament|machine`) and `level` (`basic|advanced|expert`). Level is Orca's own `ConfigOptionDef::mode`
+(comSimple -> basic, comAdvanced -> advanced, comDevelop -> expert); `ui: false` keys exist but are not on an Orca tab.
+
+```
+python3 -I profiles/gen_catalog.py              # fetches PrintConfig.cpp, Preset.cpp, Tab.cpp at ORCA_SHA from engine/orca/Dockerfile
+python3 -I profiles/gen_catalog.py --src DIR    # offline, from local copies of those three files
+```
+Regenerate (and `known_keys.txt`) whenever the engine pin changes. Keys missing from `known_keys.txt` are dropped (recorded in
+`source.dropped_not_in_known_keys`) so the catalog never offers a key `validate.py` rejects; `staggered_perimeters` is the one
+allowed extension key. `api/tests/test_overrides.py` asserts every catalog key is in `known_keys.txt`.
+
+Overrides are `{key: value}` in Orca's JSON form (`"4"`, `"15%"`, `"1"`/`"0"` for bools, `["215"]` for vectors); the API also
+accepts natural JSON (`4`, `true`, `215`) and normalises it. They are checked against the catalog (type, enum, min/max)
+and then `validate.py`'s rules are run on the composed result with the overrides applied.
+
+## Derived profiles (issue #23)
+
+A derived profile stores only a delta of overrides on top of a parent (the baked-in layered profile for a printer/nozzle/filament,
+or another derived profile). Files live in `<override dir>/derived/<id>.json` (default `data_dir/profiles/derived`); baked-in
+fragments are never written. Chains are limited to depth 3 (self + two ancestors); cycles are rejected. API: `/api/derived-profiles`
+(list, create, get, `PUT` rename/edit/re-base, `DELETE`, `POST .../clone`, `GET .../diff`, `GET .../resolve`); select one at job
+time with the `derived_profile` form field of `POST /api/jobs`, optionally with per-job `overrides` (JSON string) on top.
+The job records `overrides`, `derived_profile` and the merged `effective_overrides` that were sliced.
+
+Ready-made templates (POST bodies; **not** seeded into user data) are in `derived_templates/`:
+
+| Template | Delta |
+|---|---|
+| `tree-support.json` | `enable_support=1`, `support_type=tree(auto)`, `support_style=organic` |
+| `strong.json` | brick layers + `wall_loops=4`, `top_shell_layers=6`, `bottom_shell_layers=5`, `sparse_infill_density=25%` |
+
+```
+curl -X POST localhost:8080/api/derived-profiles -H 'content-type: application/json' -d @profiles/derived_templates/tree-support.json
+```

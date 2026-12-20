@@ -226,12 +226,19 @@ def test_db_wrapper_and_migrations(settings):
     db = DB(settings.database_url)
     db.migrate()  # idempotent
     assert [r["version"] for r in db.all("SELECT version FROM schema_migrations")] == ["0001_initial"]
-    jid = db.insert("INSERT INTO jobs(printer,status) VALUES(%s,'queued') RETURNING id", ("a",))
-    row = db.one("SELECT * FROM jobs WHERE id=%s", (jid,))
+    jid = db.insert("INSERT INTO jobs(printer,status) VALUES(?,'queued') RETURNING id", ("a",))
+    row = db.one("SELECT * FROM jobs WHERE id=?", (jid,))
     assert row["sent"] is False and len(row["created_at"]) == 19 and row["finished_at"] is None
     with pytest.raises(RuntimeError):
         with db.transaction() as tx:
-            tx.execute("UPDATE jobs SET status='x' WHERE id=%s", (jid,))
+            tx.execute("UPDATE jobs SET status='x' WHERE id=?", (jid,))
             raise RuntimeError
-    assert db.one("SELECT status FROM jobs WHERE id=%s", (jid,))["status"] == "queued"
+    assert db.one("SELECT status FROM jobs WHERE id=?", (jid,))["status"] == "queued"
     db.close()
+
+
+def test_placeholder_translation():
+    from uckslice.db import translate
+    assert translate("SELECT * FROM t WHERE a=? AND b='what?' AND c=?") == "SELECT * FROM t WHERE a=%s AND b='what?' AND c=%s"
+    assert translate("SELECT 'it''s ?' , x LIKE '100%' || ? -- why?\n") == "SELECT 'it''s ?' , x LIKE '100%%' || %s -- why?\n"
+    assert translate('SELECT "a?b", 50 % ?') == 'SELECT "a?b", 50 %% %s'

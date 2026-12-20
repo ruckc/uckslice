@@ -11,7 +11,7 @@ ENV PATH=/opt/venv/bin:$PATH
 WORKDIR /app
 # dependencies first (cached unless pyproject changes), then code
 COPY api/pyproject.toml ./
-RUN mkdir -p uckslice/engine uckslice/migrations && touch uckslice/__init__.py uckslice/engine/__init__.py uckslice/migrations/__init__.py && pip install --no-cache-dir . && rm -rf uckslice
+RUN for p in engine mcp auth migrations; do mkdir -p uckslice/$p && touch uckslice/$p/__init__.py; done && touch uckslice/__init__.py && pip install --no-cache-dir . && rm -rf uckslice
 COPY api/uckslice ./uckslice
 COPY api/config ./config
 RUN pip install --no-cache-dir --no-deps .
@@ -21,4 +21,4 @@ ENV UCKSLICE_DATA_DIR=/data UCKSLICE_PROFILES_DIR=/profiles UCKSLICE_PRINTERS_FI
 VOLUME /data
 EXPOSE 8000
 ENTRYPOINT []
-CMD ["uvicorn", "uckslice.main:app_factory", "--factory", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["uvicorn", "uckslice.main:app_factory", "--factory", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers", "--forwarded-allow-ips", "*"]
