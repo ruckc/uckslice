@@ -22,6 +22,11 @@ class DB:
         self.lock = threading.Lock()
         with self.lock:
             self.conn.executescript(SCHEMA)
+            cols = {r["name"] for r in self.conn.execute("PRAGMA table_info(jobs)")}
+            for col in ("overrides", "derived_profile", "effective_overrides"):  # issues #22/#23
+                if col not in cols:
+                    self.conn.execute(f"ALTER TABLE jobs ADD COLUMN {col} TEXT")
+            self.conn.commit()
 
     def execute(self, sql, args=()):
         with self.lock:

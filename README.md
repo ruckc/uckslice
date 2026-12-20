@@ -91,6 +91,15 @@ docker compose $P up -d --no-build --force-recreate --no-deps reverse-proxy
 Then open `http://192.168.23.78/` and set each printer's OctoPrint API key
 (`PUT /api/printers/{id}`); keys are stored encrypted.
 
+## Custom settings and derived profiles
+
+The Slice page has a Cura-style **Custom settings** panel (search, Orca's category tree, Basic/Advanced/Expert visibility,
+modified markers with per-setting reset) generated from `profiles/settings_catalog.json`; the same panel is available in the
+profile fragment editor ("Settings panel"). Per-job overrides go to `POST /api/jobs` as the JSON field `overrides` and are
+validated against the catalog and `profiles/validate.py`. **Derived profiles** (`/profiles/derived`, `/api/derived-profiles`)
+save a named delta on top of a parent profile, e.g. "Tree support" or "Strong"; see `profiles/README.md` for the catalog
+generator, the API and the example templates in `profiles/derived_templates/`.
+
 ## Brick layers
 
 Uses OrcaSlicer's `staggered_perimeters` from the open upstream PR #8181, pinned in
