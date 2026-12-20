@@ -11,7 +11,7 @@ ENV PATH=/opt/venv/bin:$PATH
 WORKDIR /app
 # dependencies first (cached unless pyproject changes), then code
 COPY api/pyproject.toml ./
-RUN mkdir uckslice && touch uckslice/__init__.py && pip install --no-cache-dir . && rm -rf uckslice
+RUN mkdir -p uckslice/engine && touch uckslice/__init__.py uckslice/engine/__init__.py && pip install --no-cache-dir . && rm -rf uckslice
 COPY api/uckslice ./uckslice
 COPY api/config ./config
 RUN pip install --no-cache-dir --no-deps .
