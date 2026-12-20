@@ -1,0 +1,31 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+# Base: api, web, front (nginx), Service, PVC. NOT deployable alone: pick a database overlay
+# (overlays/db-external = pgop, the default; overlays/db-statefulset = in-namespace Postgres).
+# The target namespace is chosen by `kubectl apply -n <ns>` (no Namespace object here).
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: uckslice
+    includeSelectors: false
+resources:
+  - pvc.yaml
+  - api.yaml
+  - web.yaml
+  - front.yaml
+configMapGenerator:
+  - name: uckslice-config
+    literals:
+      - UCKSLICE_PUBLIC_URL=https://slice.ruck.io
+      - UCKSLICE_OIDC_PROVIDERS=google
+  - name: uckslice-printers
+    files:
+      - printers.yaml
+  - name: uckslice-nginx
+    files:
+      - default.conf=nginx-default.conf
+# Pin these (tag or digest) at release time.
+images:
+  - name: ghcr.io/ruckc/uckslice-api
+    newTag: latest
+  - name: ghcr.io/ruckc/uckslice-web
+    newTag: latest

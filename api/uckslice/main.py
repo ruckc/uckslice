@@ -86,6 +86,7 @@ def create_app(settings: Settings | None = None, engine: EngineAdapter | None = 
         return {"id": pid, "name": p["name"], "bed": p["bed"], "nozzles": p.get("nozzles", []),
                 "octoprint_url": cfg.get("octoprint_url") or p.get("octoprint_url"),
                 "public_path": p.get("public_path"),  # browser link to the OctoPrint UI (via the reverse proxy)
+                "public_url": p.get("public_url"),  # optional absolute link; the UI prefers it over public_path
                 "has_api_key": bool(cfg.get("api_key_enc"))}
 
     def get_printer(request: Request, pid: str):

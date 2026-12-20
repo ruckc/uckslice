@@ -23,4 +23,11 @@ ENV UCKSLICE_DATA_DIR=/data UCKSLICE_PROFILES_DIR=/profiles UCKSLICE_PRINTERS_FI
 VOLUME /data
 EXPOSE 8000
 ENTRYPOINT []
+# --- non-root runtime (Pod Security "restricted"; see docs/deploy-enzarb.md) -----------------------------------
+# Fixed UID/GID 10001. The app writes only to /data (volume) and /tmp (tmpfs/emptyDir); the rest of the image is
+# read-only-safe. HOME=/tmp so GTK/Orca/XDG config+cache land on the writable tmp. ORCA slicing needs no display.
+RUN groupadd -g 10001 uckslice && useradd -u 10001 -g 10001 -M -d /tmp -s /usr/sbin/nologin uckslice \
+    && mkdir -p /data && chown 10001:10001 /data
+ENV HOME=/tmp XDG_CONFIG_HOME=/tmp/.config XDG_CACHE_HOME=/tmp/.cache XDG_RUNTIME_DIR=/tmp/run PYTHONDONTWRITEBYTECODE=1
+USER 10001:10001
 CMD ["uvicorn", "uckslice.main:app_factory", "--factory", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers", "--forwarded-allow-ips", "*"]

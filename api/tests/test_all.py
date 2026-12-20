@@ -137,6 +137,20 @@ def test_send_requeued_after_restart(client):
     client.app.state.sender = sq  # keep lifespan shutdown happy
 
 
+def test_printer_public_url_is_optional(settings):
+    import yaml
+    from fastapi.testclient import TestClient
+    from uckslice.main import create_app
+    cfg = yaml.safe_load(settings.printers_file.read_text())
+    cfg["printers"][0]["public_url"] = "http://192.168.23.78/ender5"
+    settings.printers_file.write_text(yaml.safe_dump(cfg))
+    with TestClient(create_app(settings)) as c:
+        by_id = {p["id"]: p for p in c.get("/api/printers").json()}
+    assert by_id["ender5"]["public_url"] == "http://192.168.23.78/ender5"
+    assert by_id["ender5"]["public_path"] == "/ender5"
+    assert by_id["a350"]["public_url"] is None
+
+
 def test_endpoints_and_send(client, settings):
     ps = client.get("/api/printers").json()
     assert {p["id"]: p["bed"]["x"] for p in ps} == {"ender5": 230, "a350": 320}
