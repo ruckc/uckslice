@@ -1,0 +1,34 @@
+flowchart LR
+  user([Browser])
+  subgraph pi["Raspberry Pi 192.168.23.78 (arm64, Docker)"]
+    rprox["rprox reverse proxy :80<br/>longest-prefix routing"]
+    subgraph uck["uckslice (compose project)"]
+      front["uckslice (nginx)<br/>/ to web, /api to api"]
+      web["web<br/>SvelteKit 3 + truss-ui<br/>plate view, G-code preview,<br/>profile editor, job queue"]
+      api["api (FastAPI)<br/>job queue, profile compose,<br/>encrypted OctoPrint keys"]
+      orca["OrcaSlicer CLI (PR 8181)<br/>staggered_perimeters = brick layers"]
+      data[("/data volume<br/>SQLite, jobs, G-code,<br/>profile overrides")]
+      profiles[["profiles/<br/>printer x nozzle x filament<br/>+ brick overlay"]]
+    end
+    subgraph octo["existing OctoPrint stack"]
+      e5["ender5 OctoPrint"]
+      a350["a350 OctoPrint"]
+    end
+  end
+  ender["Ender 5"]
+  snap["Snapmaker A350"]
+
+  user -->|"/ (uckslice)"| rprox
+  user -.->|"/ender5, /a350 (links in the UI nav)"| rprox
+  rprox -->|"/"| front
+  rprox -->|"/ender5"| e5
+  rprox -->|"/a350"| a350
+  front --> web
+  front -->|"/api"| api
+  api --> orca
+  api --- data
+  api --- profiles
+  api ==>|"POST /api/files/local<br/>select=true, print=false<br/>X-Api-Key per printer"| e5
+  api ==>|"same"| a350
+  e5 --- ender
+  a350 --- snap

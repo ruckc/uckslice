@@ -47,6 +47,8 @@ flowchart LR
   a350 --- snap
 ```
 
+Static render: [docs/architecture.png](docs/architecture.png) (source: `docs/architecture.mmd`).
+
 **Flow:** pick a printer, nozzle (0.2/0.4/0.6/0.8) and filament, place the model on the plate,
 optionally enable brick layers, and slice. The API composes the layered profile, runs the
 OrcaSlicer CLI, and stores the G-code. Review it in the layer preview, then send it. The API
