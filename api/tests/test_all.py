@@ -115,3 +115,68 @@ def test_real_profiles_compose_brick():
     on = store.resolve("ender5", "0.4", "pla", True)
     assert on.process.get("staggered_perimeters") in (True, "1", 1)
     assert not off.process.get("staggered_perimeters")
+
+
+# --- profile editor (issue #11) ---
+@pytest.fixture
+def editor_client(settings, tmp_path):
+    from pathlib import Path
+    from dataclasses import replace
+    from fastapi.testclient import TestClient
+    from uckslice.main import create_app
+    root = Path(__file__).resolve().parents[2] / "profiles"
+    s = replace(settings, profiles_dir=root, profiles_override_dir=tmp_path / "ovr")
+    with TestClient(create_app(s)) as c:
+        c.ovr = tmp_path / "ovr"
+        yield c
+
+
+def test_fragment_list_and_get(editor_client):
+    r = editor_client.get("/api/profiles/fragments").json()
+    ids = {f["id"] for f in r}
+    assert {"base/process", "printers/ender5/machine", "nozzles/0.4/process", "filaments/pla", "overlays/brick_layers",
+            "printers/a350/filaments/abs"} <= ids
+    g = editor_client.get("/api/profiles/fragments/nozzles/0.4/process").json()
+    assert g["modified"] is False and g["content"] == g["default"]
+
+
+@pytest.mark.parametrize("bad", ["../README", "base/../compose", "base/nope", "etc/passwd", "base/process.json", "nozzles/0.4/%2e%2e/machine"])
+def test_fragment_path_safety(editor_client, bad):
+    assert editor_client.get(f"/api/profiles/fragments/{bad}").status_code in (400, 404)
+    assert editor_client.put(f"/api/profiles/fragments/{bad}", json={"content": {}}).status_code in (400, 404)
+
+
+def test_put_validates_then_saves_and_revert(editor_client):
+    url = "/api/profiles/fragments/nozzles/0.4/process"
+    cur = editor_client.get(url).json()["content"]
+    assert editor_client.put(url, json={"content": {**cur, "bogus_key": "1"}}).status_code == 422
+    too_tall = editor_client.put(url, json={"content": {**cur, "layer_height": "0.4"}})
+    assert too_tall.status_code == 422 and any("80%" in e for e in too_tall.json()["detail"]["errors"])
+    assert not editor_client.ovr.exists() or not list(editor_client.ovr.rglob("*.json"))
+    ok = editor_client.put(url, json={"content": {**cur, "layer_height": "0.24", "initial_layer_print_height": "0.24"}})
+    assert ok.status_code == 200 and ok.json()["modified"] is True
+    assert (editor_client.ovr / "nozzles/0.4/process.json").exists()
+    q = "?printer=ender5&nozzle=0.4&filament=pla"
+    v = editor_client.post("/api/profiles/validate-compose" + q).json()
+    assert v["ok"] and v["process"]["layer_height"] == "0.24"
+    r = editor_client.delete(url).json()
+    assert r["modified"] is False and not (editor_client.ovr / "nozzles/0.4/process.json").exists()
+
+
+def test_validate_compose_status_and_drafts(editor_client):
+    v = editor_client.post("/api/profiles/validate-compose?printer=a350&nozzle=0.6&filament=abs&brick=true").json()
+    assert v["ok"] and any("UNTESTED" in w for w in v["warnings"]) and v["status"]["machine"]
+    assert v["process"]["staggered_perimeters"] == "1"
+    cur = editor_client.get("/api/profiles/fragments/nozzles/0.4/process").json()["content"]
+    d = editor_client.post("/api/profiles/validate-compose?printer=ender5&nozzle=0.4&filament=pla",
+                           json={"drafts": {"nozzles/0.4/process": {**cur, "layer_height": "0.5"}}}).json()
+    assert not d["ok"]
+    assert editor_client.post("/api/profiles/validate-compose?printer=zz&nozzle=0.4&filament=pla").status_code == 404
+
+
+def test_slicing_uses_override(editor_client):
+    url = "/api/profiles/fragments/nozzles/0.4/process"
+    cur = editor_client.get(url).json()["content"]
+    editor_client.put(url, json={"content": {**cur, "layer_height": "0.24", "initial_layer_print_height": "0.24"}})
+    store = editor_client.app.state.profiles
+    assert store.resolve("ender5", "0.4", "pla").process["layer_height"] == "0.24"
