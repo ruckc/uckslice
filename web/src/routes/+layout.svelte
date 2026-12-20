@@ -4,6 +4,7 @@
 	import { page } from '$app/state';
 	import { onMount } from 'svelte';
 	import { logout, me, type AuthUser } from '../lib/auth';
+	import { openRequests, poll, refreshOpenRequests } from '../lib/operator.svelte';
 	import { canInstall, initInstallPrompt, onInstallChange, promptInstall } from '../lib/pwa';
 
 	let { children } = $props();
@@ -32,6 +33,10 @@
 		installable = canInstall();
 		return onInstallChange(() => (installable = canInstall()));
 	});
+	onMount(() => {
+		void refreshOpenRequests();
+		return poll(refreshOpenRequests);
+	});
 	onMount(async () => {
 		try {
 			const res = await fetch('/api/printers');
@@ -49,11 +54,10 @@
 		{ label: 'Slice', href: '/', current: path === '/' },
 		{ label: 'Jobs', href: '/jobs', current: path.startsWith('/jobs') },
 		{ label: 'Profiles', href: '/profiles', current: path.startsWith('/profiles') },
-		{ label: 'MCP tokens', href: '/settings/tokens', current: path.startsWith('/settings/tokens') },
 		{
-			label: 'Notifications',
-			href: '/settings/notifications',
-			current: path.startsWith('/settings/notifications')
+			label: openRequests.count ? `Printers (${openRequests.count})` : 'Printers',
+			href: '/printers',
+			current: path.startsWith('/printers')
 		}
 	]);
 </script>
