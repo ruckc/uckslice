@@ -115,3 +115,41 @@ def test_real_profiles_compose_brick():
     on = store.resolve("ender5", "0.4", "pla", True)
     assert on.process.get("staggered_perimeters") in (True, "1", 1)
     assert not off.process.get("staggered_perimeters")
+
+
+def test_gcode_log_delete_resend(client, settings):
+    jid = make_job(client)
+    wait_done(client, jid)
+    r = client.get(f"/api/jobs/{jid}/gcode")
+    assert r.status_code == 200 and "cube.gcode" in r.headers["content-disposition"] and r.content
+    lg = client.get(f"/api/jobs/{jid}/log").json()
+    assert lg["id"] == jid and lg["status"] == "done" and isinstance(lg["log"], str)
+    # resend to the *other* printer, always select=true print=false
+    assert client.post(f"/api/jobs/{jid}/resend", json={"printer": "a350"}).status_code == 409  # no key
+    client.put("/api/printers/a350", json={"api_key": "K2"})
+    assert client.post(f"/api/jobs/{jid}/resend", json={"printer": "nope"}).status_code == 422
+    with respx.mock:
+        route = respx.post("http://192.168.23.78/a350/api/files/local").mock(return_value=httpx.Response(201, json={}))
+        r = client.post(f"/api/jobs/{jid}/resend", json={"printer": "a350"})
+        assert r.status_code == 200 and r.json()["sent"] is True
+        body = route.calls.last.request.content.decode()
+        assert route.calls.last.request.headers["x-api-key"] == "K2"
+        assert 'name="select"\r\n\r\ntrue' in body and 'name="print"\r\n\r\nfalse' in body
+        respx.post("http://192.168.23.78/a350/api/files/local").mock(return_value=httpx.Response(500))
+        assert client.post(f"/api/jobs/{jid}/resend", json={"printer": "a350"}).status_code == 502
+    assert client.delete(f"/api/jobs/{jid}").status_code == 204
+    assert not (settings.data_dir / "jobs" / str(jid)).exists()
+    for path in ("gcode", "log"):
+        assert client.get(f"/api/jobs/{jid}/{path}").status_code == 404
+    assert client.get(f"/api/jobs/{jid}").status_code == 404
+    assert client.delete(f"/api/jobs/{jid}").status_code == 404
+
+
+def test_gcode_not_ready_and_resend_failed(client):
+    jid = make_job(client, filament="nope")
+    wait_done(client, jid)
+    assert client.get(f"/api/jobs/{jid}/gcode").status_code == 409
+    assert client.post(f"/api/jobs/{jid}/resend", json={"printer": "a350"}).status_code == 409
+    assert "missing profile" in client.get(f"/api/jobs/{jid}/log").json()["error"]
+    assert client.get("/api/jobs/9999/gcode").status_code == 404
+    assert client.delete(f"/api/jobs/{jid}").status_code == 204

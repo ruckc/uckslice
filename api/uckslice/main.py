@@ -1,7 +1,9 @@
+import shutil
 from contextlib import asynccontextmanager
 from pathlib import Path
 
 import yaml
+from fastapi.responses import FileResponse
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from pydantic import BaseModel
 
@@ -18,6 +20,10 @@ from .profiles import ProfileStore
 class PrinterUpdate(BaseModel):
     octoprint_url: str | None = None
     api_key: str | None = None  # write-only; never returned
+
+
+class ResendRequest(BaseModel):
+    printer: str
 
 
 def create_app(settings: Settings | None = None, engine: EngineAdapter | None = None) -> FastAPI:
@@ -114,16 +120,12 @@ def create_app(settings: Settings | None = None, engine: EngineAdapter | None = 
     def get_job(jid: int, request: Request):
         return job_view(request.app.state, jid)
 
-    @app.post("/api/jobs/{jid}/send")
-    def send_job(jid: int, request: Request):
-        st = request.app.state
-        j = st.db.one("SELECT * FROM jobs WHERE id=?", (jid,))
-        if not j:
-            raise HTTPException(404, "no such job")
-        if j["status"] != "done":
+    def push_to_printer(st, j, pid):
+        """Upload a finished job's G-code to a printer's OctoPrint: select=true, print=false ALWAYS."""
+        if j["status"] != "done" or not j["gcode_path"] or not Path(j["gcode_path"]).is_file():
             raise HTTPException(409, f"job is {j['status']}, not done")
-        cfg = st.db.one("SELECT * FROM printer_cfg WHERE id=?", (j["printer"],)) or {}
-        url = cfg.get("octoprint_url") or st.printers[j["printer"]].get("octoprint_url")
+        cfg = st.db.one("SELECT * FROM printer_cfg WHERE id=?", (pid,)) or {}
+        url = cfg.get("octoprint_url") or st.printers[pid].get("octoprint_url")
         if not cfg.get("api_key_enc") or not url:
             raise HTTPException(409, "printer has no OctoPrint URL/API key configured")
         key = st.box.decrypt(cfg["api_key_enc"])
@@ -131,8 +133,55 @@ def create_app(settings: Settings | None = None, engine: EngineAdapter | None = 
             octoprint.upload_gcode(url, key, Path(j["gcode_path"]), Path(j["model_name"]).stem + ".gcode")
         except octoprint.OctoPrintError as e:
             raise HTTPException(502, str(e))
-        st.db.execute("UPDATE jobs SET sent=1 WHERE id=?", (jid,))
+        st.db.execute("UPDATE jobs SET sent=1 WHERE id=?", (j["id"],))
+
+    def raw_job(st, jid):
+        j = st.db.one("SELECT * FROM jobs WHERE id=?", (jid,))
+        if not j:
+            raise HTTPException(404, "no such job")
+        return j
+
+    @app.post("/api/jobs/{jid}/send")
+    def send_job(jid: int, request: Request):
+        st = request.app.state
+        j = raw_job(st, jid)
+        if j["status"] != "done":
+            raise HTTPException(409, f"job is {j['status']}, not done")
+        push_to_printer(st, j, j["printer"])
         return job_view(st, jid)
+
+    @app.post("/api/jobs/{jid}/resend")
+    def resend_job(jid: int, body: ResendRequest, request: Request):
+        st = request.app.state
+        j = raw_job(st, jid)
+        if body.printer not in st.printers:
+            raise HTTPException(422, "unknown printer")
+        push_to_printer(st, j, body.printer)
+        return job_view(st, jid)
+
+    @app.get("/api/jobs/{jid}/gcode")
+    def job_gcode(jid: int, request: Request):
+        j = raw_job(request.app.state, jid)
+        if j["status"] != "done" or not j["gcode_path"]:
+            raise HTTPException(409, f"job is {j['status']}, not done")
+        p = Path(j["gcode_path"])
+        if not p.is_file():
+            raise HTTPException(404, "G-code file is gone")
+        return FileResponse(p, media_type="text/plain", filename=Path(j["model_name"]).stem + ".gcode")
+
+    @app.get("/api/jobs/{jid}/log")
+    def job_log(jid: int, request: Request):
+        j = raw_job(request.app.state, jid)
+        return {"id": jid, "status": j["status"], "error": j["error"], "log": j["log"] or ""}
+
+    @app.delete("/api/jobs/{jid}", status_code=204)
+    def delete_job(jid: int, request: Request):
+        st = request.app.state
+        j = raw_job(st, jid)
+        if j["status"] == "slicing":
+            raise HTTPException(409, "job is slicing; wait for it to finish")
+        st.db.execute("DELETE FROM jobs WHERE id=?", (jid,))  # a queued job is skipped by the worker
+        shutil.rmtree(st.s.data_dir / "jobs" / str(jid), ignore_errors=True)
 
     return app
 

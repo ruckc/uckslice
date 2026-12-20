@@ -14,10 +14,13 @@
 		"check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
 		"lint": "eslint . && prettier --check .",
 		"format": "prettier --write .",
-		"screenshot": "node scripts/screenshot.mjs"
+		"screenshot": "node scripts/screenshot.mjs",
+		"screenshot:gcode": "node scripts/screenshot-gcode.mjs"
 	},
 	"dependencies": {
-		"@ruckc/truss-ui": "^1.82.0"
+		"@ruckc/truss-ui": "^1.82.0",
+		"@types/three": "^0.187.0",
+		"three": "^0.187.0"
 	},
 	"devDependencies": {
 		"@eslint/js": "^10.0.1",
