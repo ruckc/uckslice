@@ -8,9 +8,9 @@ const files = assets.map((e) => e.path as string);
 
 const sw = self as unknown as ServiceWorkerGlobalScope;
 const SHELL = `shell-${version}`;
-const API = `api-${version}`;
-// Harmless, read-only API GETs that may be served stale when offline. Never job data or G-code.
-const CACHEABLE_API = [/^\/api\/printers(\/[^/]+)?$/, /^\/api\/profiles$/, /^\/api\/push\/events$/];
+// Authenticated API responses (and anything under /auth, /mcp, OAuth endpoints) are NEVER cached or intercepted:
+// the cache is shared by every user of this browser profile and outlives logout.
+const PASSTHROUGH = /^\/(api|auth|mcp|authorize|token|register|revoke|\.well-known)(\/|$)/;
 
 sw.addEventListener('install', (event) => {
 	event.waitUntil(
@@ -25,9 +25,7 @@ sw.addEventListener('activate', (event) => {
 	event.waitUntil(
 		caches
 			.keys()
-			.then((keys) =>
-				Promise.all(keys.filter((k) => k !== SHELL && k !== API).map((k) => caches.delete(k)))
-			)
+			.then((keys) => Promise.all(keys.filter((k) => k !== SHELL).map((k) => caches.delete(k))))
 			.then(() => sw.clients.claim())
 	);
 });
@@ -38,11 +36,7 @@ sw.addEventListener('fetch', (event) => {
 	const url = new URL(req.url);
 	if (url.origin !== sw.location.origin) return;
 
-	if (url.pathname.startsWith('/api/')) {
-		if (!CACHEABLE_API.some((re) => re.test(url.pathname))) return; // network only
-		event.respondWith(networkFirst(req));
-		return;
-	}
+	if (PASSTHROUGH.test(url.pathname)) return; // network only, untouched
 	// OctoPrint lives behind the same proxy at other prefixes (/ender5, /a350): never intercept those.
 	if (req.mode === 'navigate' && /^\/(jobs|profiles|settings)?(\/|$)/.test(url.pathname)) {
 		event.respondWith(fetch(req).catch(async () => (await caches.match('/')) ?? Response.error()));
@@ -52,19 +46,6 @@ sw.addEventListener('fetch', (event) => {
 		event.respondWith(caches.match(req).then((hit) => hit ?? fetch(req)));
 	}
 });
-
-async function networkFirst(req: Request): Promise<Response> {
-	const cache = await caches.open(API);
-	try {
-		const res = await fetch(req);
-		if (res.ok) cache.put(req, res.clone());
-		return res;
-	} catch {
-		const hit = await cache.match(req);
-		if (hit) return hit;
-		throw new Error('offline');
-	}
-}
 
 type PushPayload = { title?: string; body?: string; url?: string; tag?: string; event?: string };
 

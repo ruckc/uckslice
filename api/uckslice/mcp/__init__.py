@@ -1,12 +1,15 @@
-"""MCP server (Streamable HTTP) mounted at /mcp on the FastAPI app, gated by bearer tokens."""
+"""MCP server (Streamable HTTP) mounted at /mcp on the FastAPI app; OAuth 2.1 resource server + authorization server."""
 from contextlib import asynccontextmanager
 
 from mcp.server.mcpserver import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
-from starlette.responses import JSONResponse
+from mcp.server.auth.settings import AuthSettings, ClientRegistrationOptions, RevocationOptions
 from starlette.routing import Route
 
 from .. import readiness, tokens
+from ..auth import schema as auth_schema
+from ..auth import mcp_scopes
+from ..auth.config import ALL_SCOPES
 from . import control, slicing
 from .common import Deps
 
@@ -17,32 +20,20 @@ INSTRUCTIONS = (
 
 
 def build_server(app) -> MCPServer:
-    mcp = MCPServer("uckslice", instructions=INSTRUCTIONS)
+    cfg = app.state.auth_cfg
+    mcp = MCPServer(
+        "uckslice", instructions=INSTRUCTIONS, auth_server_provider=app.state.oauth,
+        auth=AuthSettings(
+            issuer_url=cfg.public_url, resource_server_url=cfg.mcp_resource, required_scopes=[],
+            scopes_supported=list(ALL_SCOPES), validate_token_resource=True,
+            client_registration_options=ClientRegistrationOptions(
+                enabled=True, valid_scopes=list(ALL_SCOPES), default_scopes=list(ALL_SCOPES)),
+            revocation_options=RevocationOptions(enabled=True)))
     deps = Deps(app)
     slicing.register(mcp, deps)
     control.register(mcp, deps)
+    mcp_scopes.enforce(mcp)
     return mcp
-
-
-class BearerGate:
-    """ASGI: require a valid `Authorization: Bearer <token>` (hashed lookup) before reaching the MCP app."""
-
-    def __init__(self, inner):
-        self.inner = inner
-
-    async def __call__(self, scope, receive, send):
-        if scope["type"] != "http":
-            return await self.inner(scope, receive, send)
-        hdrs = {k.decode().lower(): v.decode() for k, v in scope["headers"]}
-        auth = hdrs.get("authorization", "")
-        ok = False
-        if auth[:7].lower() == "bearer " and auth[7:].strip():
-            ok = tokens.verify_token(scope["app"].state.db, auth[7:].strip())
-        if not ok:
-            resp = JSONResponse({"error": "missing or invalid bearer token"}, status_code=401,
-                                headers={"WWW-Authenticate": 'Bearer realm="uckslice"'})
-            return await resp(scope, receive, send)
-        await self.inner(scope, receive, send)
 
 
 def mount_mcp(app) -> MCPServer:
@@ -53,9 +44,14 @@ def mount_mcp(app) -> MCPServer:
         # Host/Origin allow-listing is for unauthenticated localhost servers; we sit behind a proxy with bearer auth.
         transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False),
     )
-    gate = BearerGate(inner)
-    # Route accepts "/mcp" exactly; the inner app serves path "/mcp" (rewrite "/mcp/" for tolerant clients).
-    app.router.routes.append(Route("/mcp", gate, methods=["GET", "POST", "DELETE"]))
+    # The SDK app owns /mcp (401 + WWW-Authenticate resource_metadata, scope challenges) and the OAuth server
+    # endpoints (/authorize /token /register /revoke, discovery metadata). Serve those from the root app.
+    app.router.routes.append(Route("/mcp", inner, methods=["GET", "POST", "DELETE"]))
+    for r in inner.routes:
+        if getattr(r, "path", None) != "/mcp":
+            app.router.routes.append(r)
+        if getattr(r, "path", "") == "/.well-known/oauth-protected-resource/mcp":  # RFC 9728 root alias
+            app.router.routes.append(Route("/.well-known/oauth-protected-resource", r.endpoint, methods=list(r.methods)))
     app.include_router(tokens.router)
     app.include_router(readiness.router)
 
@@ -65,6 +61,7 @@ def mount_mcp(app) -> MCPServer:
     async def lifespan(a):
         async with orig(a) as state:
             tokens.ensure_schema(a.state.db)
+            auth_schema.ensure_schema(a.state.db)
             readiness.bind(a.state.db)
             # a finished/failed/cancelled print leaves the bed dirty: a human must reset the machine
             a.state.watcher.on_print_end(

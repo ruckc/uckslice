@@ -21,4 +21,4 @@ ENV UCKSLICE_DATA_DIR=/data UCKSLICE_PROFILES_DIR=/profiles UCKSLICE_PRINTERS_FI
 VOLUME /data
 EXPOSE 8000
 ENTRYPOINT []
-CMD ["uvicorn", "uckslice.main:app_factory", "--factory", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["uvicorn", "uckslice.main:app_factory", "--factory", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers", "--forwarded-allow-ips", "*"]

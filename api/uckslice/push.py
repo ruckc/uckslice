@@ -202,6 +202,8 @@ class PrefsBody(BaseModel):
     prefs: dict[str, bool]
 
 
+from .auth import identity  # noqa: E402
+
 router = APIRouter(prefix="/api/push")
 
 
@@ -222,7 +224,9 @@ def events():
 @router.post("/subscribe")
 def subscribe(body: SubscribeBody, request: Request):
     s = body.subscription
-    return {"prefs": _svc(request).subscribe(s.endpoint, s.keys.p256dh, s.keys.auth, body.prefs)}
+    prefs = _svc(request).subscribe(s.endpoint, s.keys.p256dh, s.keys.auth, body.prefs)
+    identity.record_push_owner(request.app.state.db, s.endpoint, identity.request_user(request))
+    return {"prefs": prefs}
 
 
 @router.post("/unsubscribe", status_code=204)
