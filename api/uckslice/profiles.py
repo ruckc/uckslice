@@ -13,6 +13,7 @@ engine adapter writes out and passes to the slicer.
 """
 import importlib.util
 import json
+import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -57,12 +58,23 @@ def _safe(name: str) -> str:
 
 
 class ProfileStore:
-    def __init__(self, root: Path):
+    def __init__(self, root: Path, override: Path | None = None):
         self.root = Path(root)
+        self.override = Path(override) if override else None
+        self._mat = None  # (signature, TemporaryDirectory) of baked-in + override overlay
 
     def _composer(self):
         """Use profiles/compose.py (the real layered profile set) when present."""
-        path = self.root / "compose.py"
+        root = self.root
+        if self.override and (self.root / "compose.py").exists() and any(self.override.rglob("*.json")):
+            from .profile_editor import _signature, materialize
+            sig = _signature(self.override)
+            if not self._mat or self._mat[0] != sig:
+                td = tempfile.TemporaryDirectory()
+                materialize(self.root, self.override, None, Path(td.name))
+                self._mat = (sig, td)
+            root = Path(self._mat[1].name)
+        path = root / "compose.py"
         if not path.exists():
             return None
         spec = importlib.util.spec_from_file_location("uckslice_compose", path)

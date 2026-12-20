@@ -12,12 +12,21 @@ from .db import DB
 from .engine.base import EngineAdapter
 from .engine.orca import OrcaAdapter
 from .jobs import JobQueue
+from .profile_editor import EditorError, ProfileEditor
 from .profiles import ProfileStore
 
 
 class PrinterUpdate(BaseModel):
     octoprint_url: str | None = None
     api_key: str | None = None  # write-only; never returned
+
+
+class FragmentBody(BaseModel):
+    content: dict
+
+
+class DraftBody(BaseModel):
+    drafts: dict[str, dict] = {}  # unsaved fragment edits to overlay for preview
 
 
 def create_app(settings: Settings | None = None, engine: EngineAdapter | None = None) -> FastAPI:
@@ -30,7 +39,8 @@ def create_app(settings: Settings | None = None, engine: EngineAdapter | None = 
         app.state.db = DB(s.data_dir / "uckslice.db")
         app.state.box = SecretBox(s.secret_key, s.secret_file)
         app.state.printers = {p["id"]: p for p in yaml.safe_load(s.printers_file.read_text())["printers"]}
-        app.state.profiles = ProfileStore(s.profiles_dir)
+        app.state.profiles = ProfileStore(s.profiles_dir, s.profiles_override_dir)
+        app.state.editor = ProfileEditor(s.profiles_dir, s.profiles_override_dir or s.data_dir / "profiles")
         eng = engine or OrcaAdapter(s.orca_bin, s.orca_xvfb)
         app.state.queue = JobQueue(app.state.db, eng, app.state.profiles, s.data_dir)
         app.state.queue.start()
@@ -74,6 +84,34 @@ def create_app(settings: Settings | None = None, engine: EngineAdapter | None = 
     @app.get("/api/profiles")
     def profiles(request: Request):
         return request.app.state.profiles.listing()
+
+    def editor_call(fn, *a, **kw):
+        try:
+            return fn(*a, **kw)
+        except EditorError as e:
+            raise HTTPException(e.status, {"message": str(e), "errors": e.details})
+
+    @app.get("/api/profiles/fragments")
+    def list_fragments(request: Request):
+        return editor_call(request.app.state.editor.list)
+
+    @app.post("/api/profiles/validate-compose")
+    def validate_compose(request: Request, printer: str, nozzle: str, filament: str, brick: bool = False,
+                         body: DraftBody | None = None):
+        ed = request.app.state.editor
+        return editor_call(ed.validate_compose, printer, nozzle, filament, brick, body.drafts if body else None)
+
+    @app.get("/api/profiles/fragments/{frag_id:path}")
+    def get_fragment(frag_id: str, request: Request):
+        return editor_call(request.app.state.editor.get, frag_id)
+
+    @app.put("/api/profiles/fragments/{frag_id:path}")
+    def put_fragment(frag_id: str, body: FragmentBody, request: Request):
+        return editor_call(request.app.state.editor.put, frag_id, body.content)
+
+    @app.delete("/api/profiles/fragments/{frag_id:path}")
+    def revert_fragment(frag_id: str, request: Request):
+        return editor_call(request.app.state.editor.revert, frag_id)
 
     @app.post("/api/jobs", status_code=202)
     def create_job(request: Request, model: UploadFile = File(...), printer: str = Form(...),
