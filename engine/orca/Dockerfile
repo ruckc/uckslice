@@ -103,7 +103,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       libgtk-3-0t64 libwebkit2gtk-4.1-0 libglew2.2 libcurl4t64 libsecret-1-0 libdbus-1-3 libspnav0 \
       libgl1 libegl1 libglu1-mesa libgl1-mesa-dri libmspack0t64 \
       libgstreamer1.0-0 libgstreamer-plugins-base1.0-0 \
-      xvfb xauth ca-certificates \
+      xvfb xauth ca-certificates libcap2-bin \
+    # enzarb's CI builder cannot register layers carrying file capabilities (security.capability xattr),
+    # e.g. gst-ptp-helper; strip them in the same layer. Nothing here needs file capabilities.
+    && (getcap -r /usr /bin /sbin 2>/dev/null | cut -d' ' -f1 | xargs -r -n1 setcap -r) \
+    && apt-get purge -y libcap2-bin && apt-get autoremove -y \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=orca-build /out /opt/orca
 ENV ORCA=/opt/orca/bin/orca-slicer LIBGL_ALWAYS_SOFTWARE=1
