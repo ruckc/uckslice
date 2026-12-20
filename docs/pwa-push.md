@@ -51,7 +51,8 @@ Subscriptions answered with HTTP 404/410 by the push service are pruned automati
 | `print_started` | off | OctoPrint watcher |
 | `print_paused` | off | OctoPrint watcher |
 | `print_resumed` | off | OctoPrint watcher |
-| `upload_done` | off | send-to-printer |
+| `upload_done` | off | send worker (upload finished) |
+| `upload_failed` | on | send worker (upload failed) |
 
 ## Other modules
 

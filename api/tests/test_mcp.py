@@ -110,7 +110,7 @@ def test_slice_preview_send_flow(app):
     with respx.mock:
         up = respx.post("http://ender5/api/files/local").mock(return_value=httpx.Response(201, json={}))
         out = call(app, "send_job_to_printer", job_id=jid)
-        assert out["printing"] is False and b'name="print"' in up.calls.last.request.content
+        assert out["send_status"] == "sent" and out["printing"] is False and b'name="print"' in up.calls.last.request.content
         assert b"false" in up.calls.last.request.content
 
 

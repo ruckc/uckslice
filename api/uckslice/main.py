@@ -16,6 +16,7 @@ from .engine.base import EngineAdapter
 from .engine.orca import OrcaAdapter
 from .job_options import decorate_job, prepare as prepare_job_options
 from .jobs import JobQueue
+from .send_queue import SendError, SendQueue
 from .mcp import mount_mcp
 from .printer_status import router as status_router
 from .octoprint_events import OctoPrintWatcher
@@ -61,10 +62,14 @@ def create_app(settings: Settings | None = None, engine: EngineAdapter | None = 
         app.state.queue.notifier = app.state.push
         notify.set_service(app.state.push)
         app.state.watcher = OctoPrintWatcher.from_env(app.state.db, app.state.box, app.state.printers, app.state.push)
+        app.state.sender = SendQueue(app.state.db, app.state.box, app.state.printers)
+        app.state.sender.notifier = app.state.push
         app.state.queue.start()
+        app.state.sender.start()
         app.state.watcher.start()
         yield
         app.state.watcher.stop()
+        app.state.sender.stop()
         app.state.queue.stop()
         app.state.db.close()
         app.state.push.close()
@@ -171,7 +176,7 @@ def create_app(settings: Settings | None = None, engine: EngineAdapter | None = 
         for k in ("model_path", "gcode_path"):
             j.pop(k)
         j["brick_layers"] = bool(j["brick_layers"])
-        j["sent"] = bool(j["sent"])
+        j["sent"] = j["send_status"] == "sent"
         return decorate_job(j)
 
     @app.get("/api/jobs")
@@ -183,22 +188,12 @@ def create_app(settings: Settings | None = None, engine: EngineAdapter | None = 
     def get_job(jid: int, request: Request):
         return job_view(request.app.state, jid)
 
-    def push_to_printer(st, j, pid):
-        """Upload a finished job's G-code to a printer's OctoPrint: select=true, print=false ALWAYS."""
-        if j["status"] != "done" or not j["gcode_path"] or not Path(j["gcode_path"]).is_file():
-            raise HTTPException(409, f"job is {j['status']}, not done")
-        cfg = st.db.one("SELECT * FROM printer_cfg WHERE id=?", (pid,)) or {}
-        url = cfg.get("octoprint_url") or st.printers[pid].get("octoprint_url")
-        if not cfg.get("api_key_enc") or not url:
-            raise HTTPException(409, "printer has no OctoPrint URL/API key configured")
-        key = st.box.decrypt(cfg["api_key_enc"])
+    def enqueue_send(st, jid, pid):
+        """Validate and queue the upload (select=true, print=false ALWAYS); the worker does the HTTP."""
         try:
-            octoprint.upload_gcode(url, key, Path(j["gcode_path"]), Path(j["model_name"]).stem + ".gcode")
-        except octoprint.OctoPrintError as e:
-            raise HTTPException(502, str(e))
-        st.db.execute("UPDATE jobs SET sent=TRUE WHERE id=?", (j["id"],))
-        st.push.notify("upload_done", f"Uploaded to {st.printers[pid]['name']}",
-                       f"{j['model_name']} is selected; start it on OctoPrint.", "/jobs", f"upload-{j['id']}")
+            st.sender.enqueue(jid, pid)
+        except SendError as e:
+            raise HTTPException(e.status, e.message)
 
     def raw_job(st, jid):
         j = st.db.one("SELECT * FROM jobs WHERE id=?", (jid,))
@@ -206,22 +201,18 @@ def create_app(settings: Settings | None = None, engine: EngineAdapter | None = 
             raise HTTPException(404, "no such job")
         return j
 
-    @app.post("/api/jobs/{jid}/send")
+    @app.post("/api/jobs/{jid}/send", status_code=202)
     def send_job(jid: int, request: Request):
         st = request.app.state
         j = raw_job(st, jid)
-        if j["status"] != "done":
-            raise HTTPException(409, f"job is {j['status']}, not done")
-        push_to_printer(st, j, j["printer"])
+        enqueue_send(st, jid, j["printer"])
         return job_view(st, jid)
 
-    @app.post("/api/jobs/{jid}/resend")
+    @app.post("/api/jobs/{jid}/resend", status_code=202)
     def resend_job(jid: int, body: ResendRequest, request: Request):
         st = request.app.state
-        j = raw_job(st, jid)
-        if body.printer not in st.printers:
-            raise HTTPException(422, "unknown printer")
-        push_to_printer(st, j, body.printer)
+        raw_job(st, jid)
+        enqueue_send(st, jid, body.printer)
         return job_view(st, jid)
 
     @app.get("/api/jobs/{jid}/gcode")
@@ -245,6 +236,8 @@ def create_app(settings: Settings | None = None, engine: EngineAdapter | None = 
         j = raw_job(st, jid)
         if j["status"] == "slicing":
             raise HTTPException(409, "job is slicing; wait for it to finish")
+        if j["send_status"] in ("queued", "sending"):
+            raise HTTPException(409, "job is being uploaded; wait for it to finish")
         st.db.execute("DELETE FROM jobs WHERE id=?", (jid,))  # a queued job is skipped by the worker
         shutil.rmtree(st.s.data_dir / "jobs" / str(jid), ignore_errors=True)
 

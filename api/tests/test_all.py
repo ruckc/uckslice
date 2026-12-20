@@ -3,6 +3,7 @@ import time
 
 import httpx
 import pytest
+import threading
 import respx
 
 from uckslice.crypto import SecretBox
@@ -75,6 +76,67 @@ def make_job(client, **kw):
     return r.json()["id"]
 
 
+def wait_sent(client, jid):
+    for _ in range(100):
+        j = client.get(f"/api/jobs/{jid}").json()
+        if j["send_status"] in ("sent", "failed"):
+            return j
+        time.sleep(0.05)
+    raise AssertionError("upload never finished")
+
+
+def test_send_is_async_and_blocks_duplicates(client):
+    jid = make_job(client)
+    wait_done(client, jid)
+    client.put("/api/printers/ender5", json={"api_key": "K"})
+    gate = threading.Event()
+
+    def slow(request):
+        gate.wait(10)
+        return httpx.Response(201, json={})
+
+    with respx.mock:
+        route = respx.post("http://ender5/api/files/local").mock(side_effect=slow)
+        t0 = time.monotonic()
+        r = client.post(f"/api/jobs/{jid}/send")
+        assert r.status_code == 202 and time.monotonic() - t0 < 2
+        assert not gate.is_set() and r.json()["send_status"] in ("queued", "sending")
+        for _ in range(100):  # worker picks it up
+            if client.get(f"/api/jobs/{jid}").json()["send_status"] == "sending":
+                break
+            time.sleep(0.05)
+        j = client.get(f"/api/jobs/{jid}").json()
+        assert j["send_status"] == "sending" and j["sent"] is False
+        assert client.post(f"/api/jobs/{jid}/send").status_code == 409
+        assert client.post(f"/api/jobs/{jid}/resend", json={"printer": "ender5"}).status_code == 409
+        assert client.delete(f"/api/jobs/{jid}").status_code == 409
+        # slicing is not blocked by the slow upload
+        j2 = make_job(client)
+        assert wait_done(client, j2)["status"] == "done"
+        gate.set()
+        j = wait_sent(client, jid)
+        assert j["send_status"] == "sent" and j["sent"] is True and j["sent_at"] and route.called
+
+
+def test_send_requeued_after_restart(client):
+    jid = make_job(client)
+    wait_done(client, jid)
+    client.put("/api/printers/ender5", json={"api_key": "K"})
+    db = client.app.state.db
+    db.execute("UPDATE jobs SET send_status='sending', send_printer='ender5' WHERE id=?", (jid,))
+    client.app.state.sender.stop()
+    from uckslice.send_queue import SendQueue
+    sq = SendQueue(db, client.app.state.box, client.app.state.printers)
+    with respx.mock:
+        respx.post("http://ender5/api/files/local").mock(return_value=httpx.Response(201, json={}))
+        sq.start()
+        try:
+            assert wait_sent(client, jid)["send_status"] == "sent"
+        finally:
+            sq.stop()
+    client.app.state.sender = sq  # keep lifespan shutdown happy
+
+
 def test_endpoints_and_send(client, settings):
     ps = client.get("/api/printers").json()
     assert {p["id"]: p["bed"]["x"] for p in ps} == {"ender5": 230, "a350": 320}
@@ -91,7 +153,9 @@ def test_endpoints_and_send(client, settings):
     assert "SECRET" not in raw
     with respx.mock:
         route = respx.post("http://ender5/api/files/local").mock(return_value=httpx.Response(201, json={}))
-        assert client.post(f"/api/jobs/{jid}/send").json()["sent"] is True
+        r = client.post(f"/api/jobs/{jid}/send")
+        assert r.status_code == 202 and r.json()["send_status"] == "queued"
+        assert wait_sent(client, jid)["sent"] is True
         assert route.calls.last.request.headers["x-api-key"] == "SECRET"
 
 
@@ -197,12 +261,15 @@ def test_gcode_log_delete_resend(client, settings):
     with respx.mock:
         route = respx.post("http://a350/api/files/local").mock(return_value=httpx.Response(201, json={}))
         r = client.post(f"/api/jobs/{jid}/resend", json={"printer": "a350"})
-        assert r.status_code == 200 and r.json()["sent"] is True
+        assert r.status_code == 202
+        assert wait_sent(client, jid)["sent"] is True
         body = route.calls.last.request.content.decode()
         assert route.calls.last.request.headers["x-api-key"] == "K2"
         assert 'name="select"\r\n\r\ntrue' in body and 'name="print"\r\n\r\nfalse' in body
         respx.post("http://a350/api/files/local").mock(return_value=httpx.Response(500))
-        assert client.post(f"/api/jobs/{jid}/resend", json={"printer": "a350"}).status_code == 502
+        assert client.post(f"/api/jobs/{jid}/resend", json={"printer": "a350"}).status_code == 202
+        j = wait_sent(client, jid)
+        assert j["send_status"] == "failed" and "500" in j["send_error"] and j["sent"] is False
     assert client.delete(f"/api/jobs/{jid}").status_code == 204
     assert not (settings.data_dir / "jobs" / str(jid)).exists()
     for path in ("gcode", "log"):
@@ -225,7 +292,7 @@ def test_db_wrapper_and_migrations(settings):
     from uckslice.db import DB
     db = DB(settings.database_url)
     db.migrate()  # idempotent
-    assert [r["version"] for r in db.all("SELECT version FROM schema_migrations")] == ["0001_initial"]
+    assert [r["version"] for r in db.all("SELECT version FROM schema_migrations")] == ["0001_initial", "0002_send_status"]
     jid = db.insert("INSERT INTO jobs(printer,status) VALUES(?,'queued') RETURNING id", ("a",))
     row = db.one("SELECT * FROM jobs WHERE id=?", (jid,))
     assert row["sent"] is False and len(row["created_at"]) == 19 and row["finished_at"] is None

@@ -23,7 +23,8 @@
 		{ key: 'print_started', label: 'Print started' },
 		{ key: 'print_paused', label: 'Print paused' },
 		{ key: 'print_resumed', label: 'Print resumed' },
-		{ key: 'upload_done', label: 'Upload to printer done' }
+		{ key: 'upload_done', label: 'Upload to printer done' },
+		{ key: 'upload_failed', label: 'Upload to printer failed' }
 	];
 	const ORDER = FALLBACK.map((e) => e.key);
 

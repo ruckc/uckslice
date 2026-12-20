@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { Button, ConfirmPopover, toasts } from '@ruckc/truss-ui';
-	import { jobsApi, type ApiJob } from '../jobs';
+	import { isSending, jobsApi, type ApiJob } from '../jobs';
 
 	let {
 		job,
@@ -20,7 +20,7 @@
 		busy = true;
 		try {
 			await jobsApi.resend(job.id, pid);
-			toasts.success(`Uploaded and selected on ${name}; not started`);
+			toasts.success(`Upload to ${name} queued; it runs in the background`);
 			onchange?.();
 		} catch (e) {
 			toasts.danger(`Send to ${name} failed: ${e instanceof Error ? e.message : e}`);
@@ -40,6 +40,7 @@
 	}
 
 	const ready = $derived(job.status === 'done');
+	const sending = $derived(isSending(job));
 </script>
 
 <div class="actions">
@@ -62,8 +63,8 @@
 		<Button
 			size="sm"
 			variant="tonal"
-			disabled={!ready || busy}
-			disabledReason="G-code is not ready"
+			disabled={!ready || busy || sending}
+			disabledReason={sending ? 'Upload in progress' : 'G-code is not ready'}
 			onclick={() => resend(p.id, p.name)}
 		>
 			Send to {p.name}
@@ -80,8 +81,8 @@
 				size="sm"
 				variant="minimal"
 				intent="danger"
-				disabled={job.status === 'slicing'}
-				disabledReason="Wait for slicing to finish"
+				disabled={job.status === 'slicing' || sending}
+				disabledReason="Wait for slicing or the upload to finish"
 				{...props}
 			>
 				Delete

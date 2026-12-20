@@ -105,8 +105,23 @@ def test_upload_done_notifies(client, monkeypatch, tmp_path):
     sent.clear()
     with respx.mock:
         respx.post("http://ender5/api/files/local").mock(return_value=httpx.Response(201, json={}))
-        assert client.post(f"/api/jobs/{jid}/send").status_code == 200
-    assert wait_for(lambda: any('"upload_done"' in d for _, d, _ in sent))
+        assert client.post(f"/api/jobs/{jid}/send").status_code == 202
+        assert wait_for(lambda: any('"upload_done"' in d for _, d, _ in sent))
+
+
+def test_upload_failed_notifies_by_default(client, monkeypatch):
+    sent = capture(monkeypatch)
+    client.post("/api/push/subscribe", json={"subscription": SUB})
+    client.put("/api/printers/ender5", json={"api_key": "K"})
+    form = {"printer": "ender5", "nozzle": "0.4", "filament": "pla"}
+    jid = client.post("/api/jobs", files={"model": ("cube.stl", b"x", "model/stl")}, data=form).json()["id"]
+    wait_for(lambda: client.get(f"/api/jobs/{jid}").json()["status"] == "done")
+    sent.clear()
+    with respx.mock:
+        respx.post("http://ender5/api/files/local").mock(return_value=httpx.Response(500))
+        assert client.post(f"/api/jobs/{jid}/send").status_code == 202
+        assert wait_for(lambda: any('"upload_failed"' in d for _, d, _ in sent))
+    assert not any('"upload_done"' in d for _, d, _ in sent)
 
 
 # --- watcher ---
@@ -150,7 +165,7 @@ def run(client, monkeypatch, seq):
 def test_defaults_primary_events_only(client):
     prefs = client.post("/api/push/subscribe", json={"subscription": SUB}).json()["prefs"]
     assert {k for k, v in prefs.items() if v} == {"slice_finished", "slice_failed", "print_finished", "print_failed",
-                                                  "needs_reset", "operator_action_requested"}
+                                                  "needs_reset", "operator_action_requested", "upload_failed"}
 
 
 def test_watcher_reports_print_that_ended_during_restart(client, monkeypatch):

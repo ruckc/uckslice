@@ -7,10 +7,12 @@ from pathlib import Path
 
 from mcp.server.mcpserver.exceptions import ToolError
 
-from .. import octoprint, readiness
+from .. import readiness
+from ..send_queue import SendError
 from .common import Deps, ann, printer_conn
 
 MAX_MODEL_BYTES = 200 * 1024 * 1024
+SEND_WAIT_SECONDS = 60  # how long send_job_to_printer waits for the background upload
 MODEL_EXTS = {".stl", ".3mf", ".obj", ".step", ".stp"}
 
 
@@ -25,7 +27,7 @@ def job_view(st, jid: int) -> dict:
         raise ToolError(f"no such job {jid}")
     j.pop("model_path"), j.pop("gcode_path")
     j["brick_layers"] = bool(j["brick_layers"])
-    j["sent"] = bool(j["sent"])
+    j["sent"] = j["send_status"] == "sent"
     return j
 
 
@@ -211,19 +213,31 @@ def register(mcp, deps: Deps) -> None:
                               idempotent=True, open_world=True))
     async def send_job_to_printer(job_id: int, printer: str | None = None) -> dict:
         """Upload a finished job's G-code to a printer's OctoPrint and SELECT it. This NEVER starts a print;
-        use start_print (which needs confirm) for that. printer defaults to the job's own printer."""
+        use start_print (which needs confirm) for that. printer defaults to the job's own printer.
+        The upload runs in the background; this waits up to about 60 s and returns send_status
+        (sent | failed | sending/queued if still running; check get_job's send_status later)."""
         st = deps.st
         j = st.db.one("SELECT * FROM jobs WHERE id=?", (job_id,))
         if not j:
             raise ToolError(f"no such job {job_id}")
-        if j["status"] != "done" or not j["gcode_path"] or not Path(j["gcode_path"]).is_file():
-            raise ToolError(f"job is {j['status']}, not done")
         pid = printer or j["printer"]
-        url, key = printer_conn(st, pid)
-        fname = Path(j["model_name"]).stem + ".gcode"
+        if pid not in st.printers:
+            raise ToolError(f"unknown printer {pid!r}; known: {sorted(st.printers)}")
         try:
-            await asyncio.to_thread(octoprint.upload_gcode, url, key, Path(j["gcode_path"]), fname)
-        except octoprint.OctoPrintError as e:
-            raise ToolError(str(e))
-        st.db.execute("UPDATE jobs SET sent=TRUE WHERE id=?", (job_id,))
-        return {"job_id": job_id, "printer": pid, "file": fname, "uploaded": True, "selected": True, "printing": False}
+            st.sender.enqueue(job_id, pid)
+        except SendError as e:
+            raise ToolError(e.message)
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + SEND_WAIT_SECONDS
+        while True:
+            row = st.db.one("SELECT send_status, send_error FROM jobs WHERE id=?", (job_id,)) or {}
+            if row.get("send_status") not in ("queued", "sending") or loop.time() >= deadline:
+                break
+            await asyncio.sleep(0.25)
+        status = row.get("send_status")
+        out = {"job_id": job_id, "printer": pid, "file": Path(j["model_name"]).stem + ".gcode",
+               "send_status": status, "send_error": row.get("send_error"),
+               "uploaded": status == "sent", "selected": status == "sent", "printing": False}
+        if status in ("queued", "sending"):
+            out["note"] = "upload still running in the background; poll get_job for send_status"
+        return out

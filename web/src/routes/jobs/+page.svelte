@@ -30,7 +30,7 @@
 			.catch(() => {});
 	});
 
-	// Poll only while something is queued or slicing.
+	// Poll only while something is queued, slicing or uploading.
 	$effect(() => {
 		if (!active) return;
 		const t = setInterval(refresh, 2000);
@@ -41,6 +41,12 @@
 		queued: 'neutral',
 		slicing: 'primary',
 		done: 'success',
+		failed: 'danger'
+	} as const;
+	const sendIntent = {
+		queued: 'neutral',
+		sending: 'primary',
+		sent: 'success',
 		failed: 'danger'
 	} as const;
 	const columns: Column<Row>[] = [
@@ -61,8 +67,14 @@
 		{#snippet cell(row, column, text)}
 			{#if column.key === 'status'}
 				<Badge intent={intent[row.status]}>
-					{row.status}{row.sent ? ', sent' : ''}
+					{row.status}
 				</Badge>
+				{#if row.send_status}
+					<Badge intent={sendIntent[row.send_status]}>upload {row.send_status}</Badge>
+					{#if row.send_status === 'failed' && row.send_error}
+						<span class="err" role="alert">{row.send_error}</span>
+					{/if}
+				{/if}
 			{:else if column.key === 'printer'}
 				{printerName(row.printer)}
 			{:else if column.key === 'key'}
@@ -76,3 +88,10 @@
 		{/snippet}
 	</DataTable>
 </Page>
+
+<style>
+	.err {
+		color: var(--danger, #b00020);
+		font-size: 0.85em;
+	}
+</style>

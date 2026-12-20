@@ -26,6 +26,7 @@ EVENTS: dict[str, str] = {
     "slice_finished": "Slice finished",
     "slice_failed": "Slice failed",
     "upload_done": "Upload to printer done",
+    "upload_failed": "Upload to printer failed",
     "print_started": "Print started",
     "print_finished": "Print finished",
     "print_failed": "Print failed or cancelled",

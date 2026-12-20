@@ -60,16 +60,32 @@
 			>
 				{job.status}
 			</Badge>
+			{#if job.send_status}
+				<Badge
+					intent={job.send_status === 'sent'
+						? 'success'
+						: job.send_status === 'failed'
+							? 'danger'
+							: 'primary'}
+				>
+					upload {job.send_status}
+				</Badge>
+			{/if}
 			{#if job.brick_layers}<Badge>brick layers</Badge>{/if}
 			<JobActions {job} {printers} onchange={load} ondeleted={() => goto('/jobs')} />
 		</div>
+		{#if job.send_status === 'failed' && job.send_error}
+			<Alert intent="danger" title="Upload to printer failed">{job.send_error}</Alert>
+		{:else if job.send_status === 'queued' || job.send_status === 'sending'}
+			<p>Uploading G-code to the printer ({job.send_status}). This page updates automatically.</p>
+		{/if}
 		{#if job.status === 'done'}
 			{#if gcode}
 				<GcodeViewer text={gcode} />
 			{:else}
 				<Spinner />
 			{/if}
-		{:else if isActive(job)}
+		{:else if job.status === 'queued' || job.status === 'slicing'}
 			<p>Slicing in progress ({job.status}). This page updates automatically.</p>
 		{/if}
 		<h3>Log</h3>

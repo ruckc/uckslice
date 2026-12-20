@@ -1,6 +1,7 @@
 /** Typed client for the job endpoints of the uckslice backend (snake_case, as served). */
 
 export type JobStatus = 'queued' | 'slicing' | 'done' | 'failed';
+export type SendStatus = 'queued' | 'sending' | 'sent' | 'failed';
 export type ApiJob = {
 	id: number;
 	printer: string;
@@ -11,13 +12,21 @@ export type ApiJob = {
 	status: JobStatus;
 	error: string | null;
 	sent: boolean;
+	send_status: SendStatus | null;
+	send_error: string | null;
+	sent_at: string | null;
+	send_printer: string | null;
 	created_at: string;
 	finished_at: string | null;
 };
 export type JobLog = { id: number; status: JobStatus; error: string | null; log: string };
 
 export const ACTIVE: JobStatus[] = ['queued', 'slicing'];
-export const isActive = (j: Pick<ApiJob, 'status'>) => ACTIVE.includes(j.status);
+export const isSending = (j: Pick<ApiJob, 'send_status'>) =>
+	j.send_status === 'queued' || j.send_status === 'sending';
+/** True while the job is slicing or its G-code is being uploaded: the UI keeps polling. */
+export const isActive = (j: Pick<ApiJob, 'status' | 'send_status'>) =>
+	ACTIVE.includes(j.status) || isSending(j);
 
 async function req(path: string, init?: RequestInit): Promise<Response> {
 	const res = await fetch(`/api${path}`, init);
@@ -43,7 +52,7 @@ export const jobsApi = {
 	async remove(id: number | string): Promise<void> {
 		await req(`/jobs/${id}`, { method: 'DELETE' });
 	},
-	/** Uploads and selects on the chosen printer's OctoPrint; the backend never starts the print. */
+	/** Queues the upload (202); poll the job's send_status. Selects on OctoPrint, never starts the print. */
 	resend: async (id: number | string, printer: string): Promise<ApiJob> =>
 		(
 			await req(`/jobs/${id}/resend`, {
