@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1.7
 #
-# OrcaSlicer + native "Staggered perimeters" (brick layers), upstream PR OrcaSlicer/OrcaSlicer#8181.
+# OrcaSlicer fork (ruckc/OrcaSlicer, branch uckslice/vX.Y.Z) = upstream release + native "Staggered perimeters" (brick layers, PR #8181).
 # Multi-arch (linux/amd64, linux/arm64) from this one file; see BUILD-NOTES.md.
 #
 # Stage graph (cache keys in brackets):
@@ -15,11 +15,11 @@
 # as DEPS_SHA is unchanged (bump DEPS_SHA only when upstream's deps/ changes).
 # No application code (api/, web/, profiles/) is referenced by any stage here.
 ARG UBUNTU=ubuntu:24.04
-ARG ORCA_REPO=https://github.com/OrcaSlicer/OrcaSlicer.git
-ARG ORCA_REF=pull/8181/head
-ARG ORCA_SHA=f3b0c40d703c2ba2f8df77c0e3df41c2b1eeaebd
+ARG ORCA_REPO=https://github.com/ruckc/OrcaSlicer.git
+ARG ORCA_REF=uckslice/v2.5.4
+ARG ORCA_SHA=791e671af1ecaedf5da0ed481cedc03876461d5f
 # deps/ at the commit the PR is based on / head; independent pin so Orca bumps don't invalidate it.
-ARG DEPS_SHA=f3b0c40d703c2ba2f8df77c0e3df41c2b1eeaebd
+ARG DEPS_SHA=791e671af1ecaedf5da0ed481cedc03876461d5f
 
 # ---------------------------------------------------------------- base
 FROM ${UBUNTU} AS base
@@ -76,15 +76,11 @@ ARG TARGETARCH
 WORKDIR /src
 COPY --from=orca-src /src/ ./
 COPY --from=deps /src/deps/build/destdir ./deps/build/destdir
-COPY fix-pr8181-gui.patch /tmp/fix.patch
 # ccache cache mount survives across builds, so a bumped Orca commit recompiles only what changed.
 # GUI stays ON: OrcaSlicer.cpp (the CLI entry point) includes GUI headers, so SLIC3R_GUI=OFF does not
-# compile on this PR head. The CLI runs under xvfb-run. fix-pr8181-gui.patch removes a duplicate
-# `bool have_arachne` that breaks the PR head's GUI build (leftover from its merge of main).
 # Mirrors build_linux.sh -s, minus PCH (bad for ccache) and the RAM check.
 RUN --mount=type=cache,id=orca-ccache-${TARGETARCH},target=/ccache \
     export CCACHE_DIR=/ccache CCACHE_MAXSIZE=5G CMAKE_POLICY_VERSION_MINIMUM=3.5 \
- && (patch -p1 -N < /tmp/fix.patch || true) \
  && cmake -S . -B build -G "Ninja Multi-Config" -DSLIC3R_GUI=${ORCA_GUI} -DSLIC3R_GTK=3 -DSLIC3R_PCH=OFF \
       -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
       -DCMAKE_PREFIX_PATH=/src/deps/build/destdir/usr/local -DSLIC3R_STATIC=1 \
