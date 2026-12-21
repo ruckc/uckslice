@@ -1,0 +1,27 @@
+name: slicer-image
+# Stateless slicing service (engine/slicer): libslic3r from the ruckc/OrcaSlicer fork + C shim + Rust server.
+# Layers are cached in the registry so an app change (server/, shim/) never rebuilds the dependencies or libslic3r.
+# UNVERIFIED on the enzarb runner: needs buildx with a registry cache and enough CPU/RAM for the first (cold) build
+# (14 cores built it in about 12 minutes locally; the default 2 CPU / 4 GiB runner may be too small).
+on:
+  push:
+    branches: [main]
+    paths: ['engine/slicer/**', '.github/workflows/slicer-image.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: enzarb
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: engine/slicer
+          push: true
+          tags: enzarb.io/uckslicer:${{ github.sha }},enzarb.io/uckslicer:latest
+          cache-from: type=registry,ref=enzarb.io/uckslicer:buildcache
+          cache-to: type=registry,ref=enzarb.io/uckslicer:buildcache,mode=max
