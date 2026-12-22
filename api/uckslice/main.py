@@ -1,4 +1,5 @@
 import json
+import logging
 import shutil
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -8,7 +9,7 @@ from fastapi.responses import FileResponse
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from pydantic import BaseModel
 
-from . import auth, notify, push
+from . import auth, catalog, notify, push
 from .auth import identity
 from .config import Settings
 from .db import DB
@@ -25,6 +26,8 @@ from .profile_editor import EditorError, ProfileEditor
 from .profiles import ProfileStore
 from .settings_api import router as settings_router
 from .derived import router as derived_router
+
+log = logging.getLogger("uckslice")
 
 
 class FragmentBody(BaseModel):
@@ -50,6 +53,8 @@ def create_app(settings: Settings | None = None, engine: EngineAdapter | None = 
         app.state.db = DB(s.database_url)
         app.state.uckprint = Uckprint(s.uckprint_url, s.uckprint_token)
         app.state.printers = {p["id"]: p for p in yaml.safe_load(s.printers_file.read_text())["printers"]}
+        if n := catalog.backfill(app.state.db, s.data_dir):  # jobs from before the catalog
+            log.info("catalogued the models of %d earlier jobs", n)
         app.state.profiles = ProfileStore(s.profiles_dir, s.profiles_override_dir)
         app.state.editor = ProfileEditor(s.profiles_dir, s.profiles_override_dir or s.data_dir / "profiles")
         eng = engine or OrcaAdapter(s.orca_bin, s.orca_xvfb)
@@ -76,6 +81,7 @@ def create_app(settings: Settings | None = None, engine: EngineAdapter | None = 
     app.include_router(settings_router)  # /api/settings/*  (#22)
     app.include_router(derived_router)  # /api/derived-profiles/*  (#23)
     app.include_router(status_router)  # /api/printers/{id}/status  (#25)
+    app.include_router(catalog.router)  # /api/models, /api/folders, /api/tags, /api/prints
 
     def printer_view(st, pid):
         p = st.printers[pid]
@@ -128,25 +134,48 @@ def create_app(settings: Settings | None = None, engine: EngineAdapter | None = 
         return editor_call(request.app.state.editor.revert, frag_id)
 
     @app.post("/api/jobs", status_code=202)
-    def create_job(request: Request, model: UploadFile = File(...), printer: str = Form(...),
-                   nozzle: str = Form(...), filament: str = Form(...), brick_layers: bool = Form(False),
-                   overrides: str | None = Form(None), derived_profile: str | None = Form(None)):
+    def create_job(request: Request, model: UploadFile | None = File(None), model_id: int | None = Form(None),
+                   printer: str = Form(...), nozzle: str = Form(...), filament: str = Form(...),
+                   brick_layers: bool = Form(False), overrides: str | None = Form(None),
+                   derived_profile: str | None = Form(None)):
+        """Slice a model. Give `model` (an upload; catalogued, same bytes = same catalog model), `model_id` (slice the
+        catalog file), or both (slice the upload, e.g. the plate's arrangement, as a version of catalog model
+        `model_id`)."""
         st = request.app.state
         if printer not in st.printers:
             raise HTTPException(422, "unknown printer")
+        if model is None and model_id is None:
+            raise HTTPException(422, "give a model file or a model_id")
         opts = prepare_job_options(request, printer, nozzle, filament, brick_layers, overrides, derived_profile)
         brick_layers = opts["brick"]
-        name = Path(model.filename or "model.stl").name
+        actor = identity.user_label(identity.request_user(request))
+        src = None  # catalog file to link into the job, when the job slices it unchanged
+        try:
+            if model_id is not None:
+                cm = catalog.get_model(st.db, model_id)
+                if model is None:
+                    src = catalog.model_file(st.s.data_dir, cm)
+                    if not src.is_file():
+                        raise HTTPException(409, f"the file of model {model_id} is missing")
+            else:
+                cm, _ = catalog.save_upload(st.db, st.s.data_dir, model, actor=actor)
+                src = catalog.model_file(st.s.data_dir, cm)
+            name = catalog.safe_filename(model.filename if model is not None and model_id is not None else cm["filename"])
+        except catalog.CatalogError as e:
+            raise HTTPException(422 if e.status == 404 else e.status, e.message)
         jid = st.db.insert("INSERT INTO jobs(printer,nozzle,filament,brick_layers,model_name,status,overrides,"
-                           "derived_profile,effective_overrides) VALUES(?,?,?,?,?, 'queued',?,?,?) RETURNING id",
+                           "derived_profile,effective_overrides,model_id) VALUES(?,?,?,?,?, 'queued',?,?,?,?) RETURNING id",
                            (printer, nozzle, filament, bool(brick_layers), name, json.dumps(opts["overrides"]),
-                            opts["derived_profile"], json.dumps(opts["effective"])))
+                            opts["derived_profile"], json.dumps(opts["effective"]), cm["id"]))
         d = st.s.data_dir / "jobs" / str(jid)
         d.mkdir(parents=True, exist_ok=True)
         mp = d / name
-        with open(mp, "wb") as f:
-            while chunk := model.file.read(1 << 20):
-                f.write(chunk)
+        if src is not None:
+            catalog.link_or_copy(src, mp)
+        else:
+            with open(mp, "wb") as f:
+                while chunk := model.file.read(1 << 20):
+                    f.write(chunk)
         st.db.execute("UPDATE jobs SET model_path=? WHERE id=?", (str(mp), jid))
         st.queue.submit(jid)
         return job_view(st, jid)
@@ -220,6 +249,8 @@ def create_app(settings: Settings | None = None, engine: EngineAdapter | None = 
             raise HTTPException(409, "job is slicing; wait for it to finish")
         if j["send_status"] in ("queued", "sending"):
             raise HTTPException(409, "job is being uploaded; wait for it to finish")
+        if st.db.one("SELECT id FROM prints WHERE job_id=? LIMIT 1", (jid,)):
+            raise HTTPException(409, "this G-code version has logged prints; it stays as part of the model's history")
         st.db.execute("DELETE FROM jobs WHERE id=?", (jid,))  # a queued job is skipped by the worker
         shutil.rmtree(st.s.data_dir / "jobs" / str(jid), ignore_errors=True)
 

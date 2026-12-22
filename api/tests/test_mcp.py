@@ -17,6 +17,7 @@ EXPECTED = {
     "get_gcode_preview": dict(ro=True), "send_job_to_printer": dict(ow=True),
     "start_print": dict(destructive=True, ow=True, confirm=True), "get_printer_status": dict(ro=True, ow=True),
     "request_operator_action": dict(ow=True),
+    "list_models": dict(ro=True), "get_model": dict(ro=True), "organize_model": dict(), "record_print_result": dict(),
 }
 INIT = {"jsonrpc": "2.0", "id": 1, "method": "initialize",
         "params": {"protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": {"name": "t", "version": "1"}}}
@@ -197,3 +198,36 @@ def test_operator_request(app, uckprint):
         call(app, "request_operator_action", printer="ender5", action="explode", message="x")
     app.state.c.put("/api/printers/ender5/readiness", json={"state": "ready", "filament": "pla", "nozzle": "0.4"})
     assert app.state.c.get("/api/operator-requests").json() == []  # marking ready resolves open requests
+
+
+def test_catalog_tools(app, uckprint):
+    up = call(app, "upload_model", model_base64=base64.b64encode(b"solid hook").decode(), model_filename="hook.stl")
+    mid = up["model_id"]
+    assert up["already_catalogued"] is False and up["catalog_name"] == "hook"
+    again = call(app, "upload_model", model_base64=base64.b64encode(b"solid hook").decode(), model_filename="h2.stl")
+    assert again["model_id"] == mid and again["already_catalogued"] is True
+    out = call(app, "organize_model", model_id=mid, folder="Garage/Hooks", tags=["Wall", "hook"], notes="M4 screws")
+    assert out["folder"] == "Garage/Hooks" and out["tags"] == ["hook", "wall"]
+    listing = call(app, "list_models", folder="Garage")
+    assert [m["id"] for m in listing["models"]] == [mid] and listing["folders"][0]["name"] == "Garage"
+    assert call(app, "list_models", folder="Garage", include_subfolders=False)["models"] == []
+    assert call(app, "list_models", tags=["wall"])["models"][0]["id"] == mid
+    assert call(app, "list_models", folder="/unfiled")["models"] == []
+    with pytest.raises(ToolError, match="no folder"):
+        call(app, "list_models", folder="Nope")
+    job = call(app, "submit_slice_job", printer="ender5", nozzle="0.4", filament="pla", brick_layers=False,
+               model_id=mid)
+    for _ in range(100):
+        if call(app, "get_job", job_id=job["id"])["status"] == "done":
+            break
+        time.sleep(0.1)
+    m = call(app, "get_model", model_id=mid)
+    assert m["gcode_versions"][0]["job_id"] == job["id"] and m["gcode_versions"][0]["slicer_version"]
+    app.state.watcher.handle("job.state", {"job_id": "u_1", "printer": "ender5", "from": "printing",
+                                           "to": "completed", "source_ref": f"uckslice:{job['id']}"})
+    pid = call(app, "get_model", model_id=mid)["prints"][0]["id"]
+    r = call(app, "record_print_result", print_id=pid, verdict="failure", notes="warped corners")
+    assert r["verdict"] == "failure" and r["notes"] == "warped corners"
+    assert call(app, "get_model", model_id=mid)["stats"]["failures"] == 1
+    with pytest.raises(ToolError, match="insufficient|scope"):
+        call(app, "record_print_result", scopes=("uckslice.read",), print_id=pid, verdict="success")

@@ -1,13 +1,18 @@
 """Single-worker job queue: one slice at a time."""
 import json
+import logging
+import os
 import queue
 import threading
 from pathlib import Path
 
+from . import catalog
 from .db import DB
 from .engine.base import EngineAdapter, SliceError, SliceRequest
 from .profiles import ProfileError, ProfileStore
 from .settings_api import apply_to_profile, load_catalog
+
+log = logging.getLogger("uckslice.jobs")
 
 
 class JobQueue:
@@ -64,11 +69,22 @@ class JobQueue:
                 prof = apply_to_profile(load_catalog(self.profiles.root), prof, eff)
             except (KeyError, OSError, ValueError) as e:
                 return self._fail(jid, f"cannot apply overrides: {e}")
-        req = SliceRequest(Path(job["model_path"]), self.data_dir / "jobs" / str(jid) / "out", prof, overrides)
+        job_dir = self.data_dir / "jobs" / str(jid)
+        req = SliceRequest(Path(job["model_path"]), job_dir / "out", prof, overrides)
+        # the exact settings handed to the slicer, kept with the G-code (catalog: compare versions)
+        settings_sha = catalog.write_settings(job_dir, prof.machine, prof.process, prof.filament)
         try:
             res = self.engine.slice(req)
         except SliceError as e:
             return self._fail(jid, str(e))
-        self.db.execute("UPDATE jobs SET status='done', gcode_path=?, log=?, finished_at=CURRENT_TIMESTAMP WHERE id=?",
-                        (str(res.gcode_path), res.log[-5000:], jid))
+        try:
+            facts = catalog.gcode_facts(res.gcode_path)
+        except OSError as e:
+            log.warning("job %s: cannot read G-code facts: %s", jid, e)
+            facts = {"sha256": None, "meta": {}}
+        self.db.execute("UPDATE jobs SET status='done', gcode_path=?, log=?, finished_at=CURRENT_TIMESTAMP, "
+                        "slicer_version=?, engine_image=?, settings_sha256=?, gcode_sha256=?, gcode_meta=? WHERE id=?",
+                        (str(res.gcode_path), res.log[-5000:], facts["meta"].get("slicer_version"),
+                         os.environ.get("UCKSLICE_ENGINE_IMAGE"), settings_sha, facts["sha256"],
+                         json.dumps(facts["meta"]), jid))
         self._notify("slice_finished", "Slice finished", jid)

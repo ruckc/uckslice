@@ -43,6 +43,14 @@ deliberate resend creates a new one, and job ids reused after a database reset n
 `printer_cfg` (OctoPrint URLs and encrypted API keys), `printer_readiness` (readiness lives in uckprint) and
 `watcher_state` (the OctoPrint poller).
 
+## Catalog (0004)
+
+`folders` (nested via `parent_id`, sibling names unique case-insensitively), `models` (one per file sha256, optional
+folder, notes) and `model_tags`. `jobs` gains `model_id` (the catalog model it is a version of) and the version record:
+`slicer_version`, `engine_image`, `settings_sha256`, `gcode_sha256`, `gcode_meta` (JSON). `prints` is the print log: one row
+per uckprint job that started (`uckprint_job_id` unique) or per manual entry, with `outcome`, the user's `verdict` and
+notes. `app_state` holds the uckprint event stream position (last event id, last sync time). See [catalog.md](catalog.md).
+
 ## Tests
 
 `pytest` needs a real Postgres. Set `UCKSLICE_TEST_DATABASE_URL` (admin URL, e.g.

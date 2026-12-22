@@ -55,6 +55,10 @@ queues it in uckprint on hold. On the Printers page a person declares each print
 loaded); a print starts only when it is released (the MCP `start_print` tool, with confirmation, or uckprint itself) and
 uckprint finds the printer ready with the job's filament and nozzle. See [docs/uckprint.md](docs/uckprint.md).
 
+**Catalog:** every model you slice is kept on the **Models** page, organized in folders and tags, with each G-code
+version (exact settings, slicer build) and a log of its prints: uckprint reports each print and its outcome, and you mark it
+a success or failure. See [docs/catalog.md](docs/catalog.md).
+
 ## Repository layout
 
 | Path | What |

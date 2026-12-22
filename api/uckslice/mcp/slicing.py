@@ -2,12 +2,13 @@
 import asyncio
 import base64
 import binascii
+import json
 import re
 from pathlib import Path
 
 from mcp.server.mcpserver.exceptions import ToolError
 
-from .. import readiness
+from .. import catalog, readiness
 from ..send_queue import SendError
 from ..auth.mcp_scopes import current_principal
 from .common import Deps, ann
@@ -29,6 +30,7 @@ def job_view(st, jid: int) -> dict:
     j.pop("model_path"), j.pop("gcode_path")
     j["brick_layers"] = bool(j["brick_layers"])
     j["sent"] = j["send_status"] == "sent"
+    j["gcode_meta"] = json.loads(j["gcode_meta"]) if j.get("gcode_meta") else {}
     return j
 
 
@@ -139,7 +141,8 @@ def register(mcp, deps: Deps) -> None:
     @mcp.tool(title="Upload model",
               annotations=ann("Upload model", destructive=False, idempotent=True, open_world=False))
     def upload_model(model_base64: str, model_filename: str) -> dict:
-        """Store a model (STL/3MF/OBJ/STEP, base64) on the server; returns a model_ref for submit_slice_job."""
+        """Store a model (STL/3MF/OBJ/STEP, base64) on the server and in the model catalog (same bytes = the existing
+        catalog model). Returns model_id and model_ref, either of which submit_slice_job accepts."""
         st = deps.st
         name, data = _read_model(st, model_base64, model_filename, None)
         if Path(name).suffix.lower() not in MODEL_EXTS:
@@ -149,30 +152,54 @@ def register(mcp, deps: Deps) -> None:
         d = models_dir(st)
         d.mkdir(parents=True, exist_ok=True)
         (d / name).write_bytes(data)
-        return {"model_ref": name, "size_bytes": len(data)}
+        try:
+            m, created = catalog.add_model_bytes(st.db, st.s.data_dir, data, name, actor=current_principal()[0])
+        except catalog.CatalogError as e:
+            raise ToolError(e.message)
+        return {"model_ref": name, "model_id": m["id"], "catalog_name": m["name"], "already_catalogued": not created,
+                "size_bytes": len(data)}
 
     @mcp.tool(title="Submit slice job",
               annotations=ann("Submit slice job", destructive=False, idempotent=False, open_world=False))
     def submit_slice_job(printer: str, nozzle: str, filament: str, brick_layers: bool,
                          model_base64: str | None = None, model_filename: str | None = None,
-                         model_ref: str | None = None) -> dict:
+                         model_ref: str | None = None, model_id: int | None = None) -> dict:
         """Queue a slice. ALL options are explicit (no defaults): printer, nozzle, filament, brick_layers.
-        Provide the model either as model_base64 + model_filename (e.g. part.stl), or model_ref (from upload_model, or a file
-        name already in the server's models directory). Returns the job; poll with get_job. Does not touch any printer."""
+        Provide the model as model_id (a catalog model, see list_models), model_base64 + model_filename (e.g. part.stl),
+        or model_ref (from upload_model). Every slice becomes a G-code version of its catalog model. Returns the job;
+        poll with get_job. Does not touch any printer."""
         st = deps.st
         if printer not in st.printers:
             raise ToolError(f"unknown printer {printer!r}; known: {sorted(st.printers)}")
-        name, data = _read_model(st, model_base64, model_filename, model_ref)
-        if Path(name).suffix.lower() not in MODEL_EXTS:
-            raise ToolError(f"unsupported model type; expected one of {sorted(MODEL_EXTS)}")
-        if len(data) > MAX_MODEL_BYTES or not data:
-            raise ToolError("model is empty or larger than 200 MB")
-        jid = st.db.insert("INSERT INTO jobs(printer,nozzle,filament,brick_layers,model_name,status) "
-                            "VALUES(?,?,?,?,?, 'queued') RETURNING id", (printer, nozzle, filament, bool(brick_layers), name))
+        src = data = None
+        try:
+            if model_id is not None and not (model_base64 or model_ref):
+                cm = catalog.get_model(st.db, model_id)
+                name, src = cm["filename"], catalog.model_file(st.s.data_dir, cm)
+                if not src.is_file():
+                    raise ToolError(f"the file of model {model_id} is missing")
+            else:
+                name, data = _read_model(st, model_base64, model_filename, model_ref)
+                if Path(name).suffix.lower() not in MODEL_EXTS:
+                    raise ToolError(f"unsupported model type; expected one of {sorted(MODEL_EXTS)}")
+                if len(data) > MAX_MODEL_BYTES or not data:
+                    raise ToolError("model is empty or larger than 200 MB")
+                if model_id is not None:
+                    cm = catalog.get_model(st.db, model_id)
+                else:
+                    cm, _ = catalog.add_model_bytes(st.db, st.s.data_dir, data, name, actor=current_principal()[0])
+        except catalog.CatalogError as e:
+            raise ToolError(e.message)
+        jid = st.db.insert("INSERT INTO jobs(printer,nozzle,filament,brick_layers,model_name,status,model_id) "
+                           "VALUES(?,?,?,?,?, 'queued',?) RETURNING id",
+                           (printer, nozzle, filament, bool(brick_layers), name, cm["id"]))
         d = st.s.data_dir / "jobs" / str(jid)
         d.mkdir(parents=True, exist_ok=True)
         mp = d / name
-        mp.write_bytes(data)
+        if src is not None:
+            catalog.link_or_copy(src, mp)
+        else:
+            mp.write_bytes(data)
         st.db.execute("UPDATE jobs SET model_path=? WHERE id=?", (str(mp), jid))
         st.queue.submit(jid)
         return job_view(st, jid)

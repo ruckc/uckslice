@@ -21,7 +21,12 @@ jobs:
       - name: Build and push api
         run: |
           docker pull enzarb.io/uckslice-api:latest || true     # layer cache (nothing carries over between jobs)
-          docker build --pull --build-arg UPGRADE_EPOCH=$(date -u +%Y%m%d) -f api/Dockerfile --cache-from enzarb.io/uckslice-api:latest \
+          # pin the engine by digest: the api records it on every slice job
+          docker pull ghcr.io/ruckc/uckslice-orca:latest
+          ENGINE=$(docker inspect --format '{{index .RepoDigests 0}}' ghcr.io/ruckc/uckslice-orca:latest)
+          echo "engine: $ENGINE"
+          docker build --pull --build-arg UPGRADE_EPOCH=$(date -u +%Y%m%d) --build-arg ORCA_IMAGE=$ENGINE \
+            -f api/Dockerfile --cache-from enzarb.io/uckslice-api:latest \
             -t enzarb.io/uckslice-api:${{ github.sha }} -t enzarb.io/uckslice-api:latest .
           docker push enzarb.io/uckslice-api:${{ github.sha }}
           docker push enzarb.io/uckslice-api:latest

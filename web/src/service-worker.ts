@@ -38,7 +38,10 @@ sw.addEventListener('fetch', (event) => {
 
 	if (PASSTHROUGH.test(url.pathname)) return; // network only, untouched
 	// Only the app's own pages fall back to the cached shell offline.
-	if (req.mode === 'navigate' && /^\/(jobs|profiles|settings)?(\/|$)/.test(url.pathname)) {
+	if (
+		req.mode === 'navigate' &&
+		/^\/(jobs|models|printers|profiles|settings)?(\/|$)/.test(url.pathname)
+	) {
 		event.respondWith(fetch(req).catch(async () => (await caches.match('/')) ?? Response.error()));
 		return;
 	}

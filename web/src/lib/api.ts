@@ -36,6 +36,8 @@ export type JobOptions = {
 	overrides?: Record<string, string | string[]>;
 	/** Id of a derived profile (#23) applied under the overrides. */
 	derivedProfile?: string | null;
+	/** Catalog model this slice is a version of (the upload may be the plate's re-arranged copy). */
+	modelId?: number | null;
 };
 
 const NOZZLES = [0.2, 0.4, 0.6, 0.8];
@@ -158,6 +160,7 @@ export const api = {
 		if (options.overrides && Object.keys(options.overrides).length)
 			body.append('overrides', JSON.stringify(options.overrides));
 		if (options.derivedProfile) body.append('derived_profile', options.derivedProfile);
+		if (options.modelId != null) body.append('model_id', String(options.modelId));
 		return call<Job>(
 			'/jobs',
 			() => {

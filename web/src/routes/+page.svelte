@@ -3,7 +3,10 @@
 	import PlateView from '../lib/plate/PlateView.svelte';
 	import JobOverrides from '../lib/settings/JobOverrides.svelte';
 	import type { Values } from '../lib/settings/catalog';
+	import { page } from '$app/state';
+	import { onMount } from 'svelte';
 	import { api, type Printer, type Job } from '../lib/api';
+	import { catalogApi } from '../lib/catalog';
 
 	let printers = $state<Printer[]>([]);
 	let printer = $state<string | null>(null);
@@ -13,6 +16,19 @@
 	let overrides = $state<Values>({});
 	let derivedProfile = $state<string | null>(null);
 	let file = $state<File | null>(null);
+	/** the catalog model being sliced (?model=<id>); a new upload replaces it */
+	let fromCatalog = $state<{ id: number; name: string } | null>(null);
+	onMount(async () => {
+		const id = page.url.searchParams.get('model');
+		if (!id) return;
+		try {
+			const m = await catalogApi.model(id);
+			file = await catalogApi.file(m);
+			fromCatalog = { id: m.id, name: m.name };
+		} catch (e) {
+			toasts.danger(`Could not load model ${id}: ${e instanceof Error ? e.message : e}`);
+		}
+	});
 	let job = $state<Job | null>(null);
 	let busy = $state(false);
 	let plate = $state<PlateView>();
@@ -40,7 +56,8 @@
 				filament,
 				brickLayers,
 				overrides: $state.snapshot(overrides),
-				derivedProfile
+				derivedProfile,
+				modelId: fromCatalog?.id ?? null
 			});
 			job = r.data;
 			toasts.success(`Job ${r.data.id} queued${r.source === 'mock' ? ' (mock)' : ''}`);
@@ -74,8 +91,19 @@
 				label="Model"
 				hint="STL or 3MF"
 				accept=".stl,.3mf,.obj"
-				onfiles={(f) => (file = f[0] ?? null)}
+				onfiles={(f) => {
+					file = f[0] ?? null;
+					fromCatalog = null;
+				}}
 			/>
+			{#if fromCatalog}
+				<p class="note">
+					From the catalog: <a href={`/models/${fromCatalog.id}`}>{fromCatalog.name}</a>. The slice
+					becomes a new G-code version of it.
+				</p>
+			{:else}
+				<p class="note">Every sliced model is added to the <a href="/models">catalog</a>.</p>
+			{/if}
 			<Select label="Printer" options={printerOptions} bind:value={printer} />
 			<Select label="Nozzle" options={nozzleOptions} bind:value={nozzle} />
 			<Select label="Filament" options={filamentOptions} bind:value={filament} />

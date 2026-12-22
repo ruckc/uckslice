@@ -72,6 +72,8 @@
 				</Badge>
 			{/if}
 			{#if job.brick_layers}<Badge>brick layers</Badge>{/if}
+			{#if job.model_id}<a href={`/models/${job.model_id}`}>catalog model</a>{/if}
+			{#if job.slicer_version}<span class="muted">{job.slicer_version}</span>{/if}
 			<JobActions {job} {printers} onchange={load} ondeleted={() => goto('/jobs')} />
 		</div>
 		{#if job.send_status === 'failed' && job.send_error}
@@ -94,6 +96,10 @@
 </Page>
 
 <style>
+	.muted {
+		opacity: 0.7;
+		font-size: 0.85em;
+	}
 	.head {
 		display: flex;
 		flex-wrap: wrap;

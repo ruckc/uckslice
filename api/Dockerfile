@@ -4,6 +4,9 @@
 #   docker build -f api/Dockerfile -t uckslice-api .
 ARG ORCA_IMAGE=ghcr.io/ruckc/uckslice-orca:latest
 FROM ${ORCA_IMAGE}
+# recorded on every slice job (catalog: which slicer build made this G-code); CI passes the engine digest
+ARG ORCA_IMAGE
+ENV UCKSLICE_ENGINE_IMAGE=${ORCA_IMAGE}
 ARG DEBIAN_FRONTEND=noninteractive
 ARG UPGRADE_EPOCH=unset
 # The published engine image lacks GStreamer/WebKit (purging libcap2-bin there removed them), so install them here.

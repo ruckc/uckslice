@@ -38,6 +38,7 @@
 	});
 	const items = $derived([
 		{ label: 'Slice', href: '/', current: path === '/' },
+		{ label: 'Models', href: '/models', current: path.startsWith('/models') },
 		{ label: 'Jobs', href: '/jobs', current: path.startsWith('/jobs') },
 		{ label: 'Profiles', href: '/profiles', current: path.startsWith('/profiles') },
 		{

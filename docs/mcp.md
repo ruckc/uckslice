@@ -21,8 +21,8 @@ All slicing options are explicit parameters (no defaults) so results never depen
 |---|---|---|---|---|---|
 | `list_printers` | yes | no | yes | no | ids, bed, nozzles, readiness (from uckprint) |
 | `list_profiles` | yes | no | yes | no | printers, nozzles, filaments, fragments, derived (empty until supported) |
-| `upload_model` | no | no | yes | no | base64 + filename -> `model_ref` |
-| `submit_slice_job` | no | no | no | no | `printer, nozzle, filament, brick_layers` + `model_ref` or `model_base64`+`model_filename` |
+| `upload_model` | no | no | yes | no | base64 + filename -> `model_ref`; also adds it to the catalog (`model_id`) |
+| `submit_slice_job` | no | no | no | no | `printer, nozzle, filament, brick_layers` + `model_ref` or `model_base64`+`model_filename`; `model_id` links the job (a new G-code version) to a catalog model |
 | `get_job` | yes | no | yes | no | status, options, error, optional log |
 | `list_jobs` | yes | no | yes | no | newest first |
 | `get_gcode_preview` | yes | no | yes | no | layer count, per-feature extrusion stats, bounding box, time/filament estimates, `gcode_url` (`/api/jobs/{id}/gcode`) |
@@ -30,6 +30,10 @@ All slicing options are explicit parameters (no defaults) so results never depen
 | `start_print` | no | **yes** | no | yes | `printer, job_id, confirm=true`; releases the held uckprint job with `require_ready` (below) |
 | `get_printer_status` | yes | no | yes | yes | uckprint connection and state, temps, progress, current job, queue, readiness |
 | `request_operator_action` | no | no | no | yes | `printer, action (clear_bed/change_filament/change_nozzle/other), message`; records a request + notifies a human |
+| `list_models` | yes | no | yes | no | catalog: `folder` path (or `/unfiled`), `tags` (all must match), `query`, `include_subfolders`; with print success/failure counts |
+| `get_model` | yes | no | yes | no | one model: G-code versions (slicer version, settings hash, options) and its print log |
+| `organize_model` | no | no | yes | no | rename, move to a `folder` path (created if missing), set `tags` or `notes` |
+| `record_print_result` | no | no | yes | no | `print_id, verdict (success/failure), notes`: judge a logged print |
 
 `start_print` returns an error unless `confirm` is exactly `true`; clients should only set it after the user approves.
 It also refuses if the job was not sent yet or was sent to another printer.

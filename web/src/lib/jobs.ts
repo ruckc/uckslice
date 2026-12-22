@@ -17,6 +17,9 @@ export type ApiJob = {
 	sent_at: string | null;
 	send_printer: string | null;
 	uckprint_job_id: string | null;
+	model_id: number | null;
+	slicer_version: string | null;
+	settings_sha256: string | null;
 	created_at: string;
 	finished_at: string | null;
 };

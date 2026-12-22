@@ -81,3 +81,16 @@ def test_send_gate_start_and_notifications(settings, monkeypatch):
         assert [e for e in sent if e.startswith("print_") or e == "needs_reset"] == \
             ["print_started", "print_finished", "needs_reset"]
         assert c.get("/api/printers/ender5/readiness").json()["state"] == "needs_reset"
+
+        # The catalog logged the print from uckprint's events: started, then completed, awaiting a verdict.
+        mid = j["model_id"]
+        assert mid
+        m = until(lambda: (m := c.get(f"/api/models/{mid}").json())["prints"]
+                  and m["prints"][0]["outcome"] == "completed" and m, what="print logged")
+        p = m["prints"][0]
+        assert (p["job_id"], p["printer"], p["source"], p["verdict"]) == (jid, "ender5", "uckprint", None)
+        assert p["uckprint_job_id"] == j["uckprint_job_id"] and p["started_at"] and p["ended_at"]
+        assert m["gcode_versions"][0]["slicer_version"] and m["gcode_versions"][0]["settings_sha256"]
+        r = c.patch(f"/api/prints/{p['id']}", json={"verdict": "success", "notes": "live test"})
+        assert r.status_code == 200, r.text
+        assert c.get(f"/api/models/{mid}").json()["stats"]["successes"] == 1

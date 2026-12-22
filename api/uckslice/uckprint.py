@@ -113,6 +113,21 @@ class Uckprint:
     def job(self, job_id: str) -> dict:
         return self._json("GET", f"/jobs/{job_id}")
 
+    def jobs_since(self, source_system: str, updated_since: str | None, max_pages: int = 50) -> list[dict]:
+        """All jobs from `source_system` updated since the time given (GET /jobs, following next_cursor)."""
+        out, cursor = [], None
+        for _ in range(max_pages):
+            params = {"source_system": source_system, "limit": 200}
+            if updated_since:
+                params["updated_since"] = updated_since
+            if cursor:
+                params["cursor"] = cursor
+            page = self._json("GET", "/jobs", params=params)
+            out += page.get("jobs") or []
+            if not (cursor := page.get("next_cursor")):
+                break
+        return out
+
     def patch_job(self, job_id: str, body: dict, actor: str | None = None) -> dict:
         return self._json("PATCH", f"/jobs/{job_id}", json=body, actor=actor)
 

@@ -192,6 +192,11 @@ class FakeUckprint:
         self.keys[key] = jid
         return httpx.Response(201, json=self.jobs[jid])
 
+    def list_jobs(self, request):
+        system = request.url.params.get("source_system")
+        jobs = [j for j in self.jobs.values() if not system or (j.get("source") or {}).get("system") == system]
+        return httpx.Response(200, json={"jobs": jobs, "next_cursor": None})
+
     def get_job(self, request, jid):
         return httpx.Response(200, json=self.jobs[jid]) if jid in self.jobs else self.problem(404, "not_found", jid)
 
@@ -220,6 +225,7 @@ class FakeUckprint:
         router.get(url__regex=rf"^{b}/printers/(?P<pid>[^/]+)$").mock(side_effect=self.printer)
         router.get(url__regex=rf"^{b}/printers/(?P<pid>[^/]+)/readiness$").mock(side_effect=self.get_readiness)
         router.put(url__regex=rf"^{b}/printers/(?P<pid>[^/]+)/readiness$").mock(side_effect=self.put_readiness)
+        router.get(f"{b}/jobs").mock(side_effect=self.list_jobs)
         router.post(f"{b}/jobs").mock(side_effect=self.submit)
         router.get(url__regex=rf"^{b}/jobs/(?P<jid>[^/]+)$").mock(side_effect=self.get_job)
         router.patch(url__regex=rf"^{b}/jobs/(?P<jid>[^/]+)$").mock(side_effect=self.patch_job)
