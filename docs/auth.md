@@ -104,8 +104,8 @@ Scopes, enforced per tool (error text starts with `insufficient_scope`):
 
 | Scope | Tools |
 |---|---|
-| `uckslice.read` | `list_printers`, `list_profiles`, `get_job`, `list_jobs`, `get_gcode_preview`, `get_printer_status`, `list_models`, `get_model` |
-| `uckslice.slice` | `upload_model`, `submit_slice_job`, `send_job_to_printer`, `organize_model`, `record_print_result` |
+| `uckslice.read` | `list_printers`, `list_profiles`, `get_job`, `list_jobs`, `get_gcode_preview`, `get_printer_status`, `list_models`, `get_model`, `list_benchmarks`, `calibration_results` |
+| `uckslice.slice` | `upload_model`, `submit_slice_job`, `send_job_to_printer`, `organize_model`, `record_print_result`, `run_benchmark` |
 | `uckslice.print` | `start_print`, `request_operator_action` |
 
 Scopes do not imply each other. A removed user keeps working until their access token expires (1 h) and their refresh

@@ -29,6 +29,7 @@
 		type Verdict,
 		type Version
 	} from '../../../lib/catalog';
+	import { pickable } from '../../../lib/benchmarks';
 
 	const id = $derived(page.params.id ?? '');
 	let m = $state<ModelDetail | null>(null);
@@ -154,6 +155,10 @@
 		{ key: 'result', header: 'Prints ✓/✗', width: 120 },
 		{ key: 'status', header: 'G-code', width: 110 }
 	];
+	/** sections a print can be judged by: from its version's calibration run */
+	const sectionsOf = (jobId: number | null) =>
+		pickable(m?.gcode_versions.find((v) => v.job_id === jobId)?.benchmark);
+	const hasPicks = $derived((m?.prints ?? []).some((p) => sectionsOf(p.job_id).length > 0));
 	type PRow = Print & { key: string; when: string };
 	const prows = $derived<PRow[]>(
 		(m?.prints ?? []).map((p) => ({
@@ -162,14 +167,15 @@
 			when: fmtTime(p.started_at ?? p.created_at)
 		}))
 	);
-	const pcols: Column<PRow>[] = [
+	const pcols = $derived<Column<PRow>[]>([
 		{ key: 'when', header: 'Printed', width: 170 },
 		{ key: 'printer', header: 'Printer', width: 240, flex: 1 },
 		{ key: 'job_id', header: 'Version', width: 90 },
 		{ key: 'outcome', header: 'Result', width: 200, flex: 1 },
 		{ key: 'verdict', header: 'Your verdict', width: 230 },
+		...(hasPicks ? [{ key: 'pick' as const, header: 'Best', width: 170 }] : []),
 		{ key: 'notes', header: 'Notes', width: 240, flex: 3 }
-	];
+	]);
 	const versionChoices = $derived([
 		{ value: 0, label: 'Unknown / not sliced here' },
 		...(m?.gcode_versions ?? []).map((v) => ({
@@ -372,6 +378,20 @@
 									✗ Failure
 								</Button>
 							</div>
+						{:else if column.key === 'pick'}
+							{#if sectionsOf(row.job_id).length}
+								<Select
+									ariaLabel="Best section"
+									placeholder="Pick the best"
+									disabled={row.outcome === 'printing'}
+									options={sectionsOf(row.job_id).map((s) => ({
+										value: s.value as number,
+										label: s.label
+									}))}
+									value={row.pick}
+									onchange={(v: number | null) => v !== row.pick && judge(row, { pick: v })}
+								/>
+							{:else}–{/if}
 						{:else if column.key === 'notes'}
 							<EditableText
 								label="Notes"

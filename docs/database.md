@@ -51,6 +51,12 @@ folder, notes) and `model_tags`. `jobs` gains `model_id` (the catalog model it i
 per uckprint job that started (`uckprint_job_id` unique) or per manual entry, with `outcome`, the user's `verdict` and
 notes. `app_state` holds the uckprint event stream position (last event id, last sync time). See [catalog.md](catalog.md).
 
+## Benchmarks (0005)
+
+`jobs.benchmark` (JSON) marks a calibration run: the benchmark, its parameters, the sections (which part of the print got
+which value) and the G-code edit that was applied. `prints.pick` is the value of the section a person judged best. See
+[calibration.md](calibration.md).
+
 ## Tests
 
 `pytest` needs a real Postgres. Set `UCKSLICE_TEST_DATABASE_URL` (admin URL, e.g.

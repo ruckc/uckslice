@@ -6,7 +6,7 @@ import queue
 import threading
 from pathlib import Path
 
-from . import catalog
+from . import benchmarks, catalog
 from .db import DB
 from .engine.base import EngineAdapter, SliceError, SliceRequest
 from .profiles import ProfileError, ProfileStore
@@ -77,6 +77,12 @@ class JobQueue:
             res = self.engine.slice(req)
         except SliceError as e:
             return self._fail(jid, str(e))
+        if job.get("benchmark"):  # calibration run: apply the sweep (temperatures, K, retraction, flow) to the G-code
+            try:
+                edit = benchmarks.postprocess(res.gcode_path, json.loads(job["benchmark"]))
+            except (benchmarks.BenchmarkError, OSError) as e:
+                return self._fail(jid, f"benchmark: {getattr(e, 'message', e)}")
+            log.info("job %s: benchmark applied (%s)", jid, edit)
         try:
             facts = catalog.gcode_facts(res.gcode_path)
         except OSError as e:

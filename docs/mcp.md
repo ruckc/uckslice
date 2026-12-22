@@ -33,7 +33,10 @@ All slicing options are explicit parameters (no defaults) so results never depen
 | `list_models` | yes | no | yes | no | catalog: `folder` path (or `/unfiled`), `tags` (all must match), `query`, `include_subfolders`; with print success/failure counts |
 | `get_model` | yes | no | yes | no | one model: G-code versions (slicer version, settings hash, options) and its print log |
 | `organize_model` | no | no | yes | no | rename, move to a `folder` path (created if missing), set `tags` or `notes` |
-| `record_print_result` | no | no | yes | no | `print_id, verdict (success/failure), notes`: judge a logged print |
+| `record_print_result` | no | no | yes | no | `print_id, verdict (success/failure), notes`, `pick` (benchmark prints: the best section's value): judge a logged print |
+| `list_benchmarks` | yes | no | yes | no | calibration benchmarks for a printer, nozzle and filament: what they test, how to read them, parameters and defaults |
+| `run_benchmark` | no | no | no | no | `benchmark, printer, nozzle, filament, params?`: generate the model and queue its slice with the sweep; never prints |
+| `calibration_results` | yes | no | yes | no | latest pick or verdict per printer, nozzle, filament and benchmark |
 
 `start_print` returns an error unless `confirm` is exactly `true`; clients should only set it after the user approves.
 It also refuses if the job was not sent yet or was sent to another printer.

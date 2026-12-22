@@ -6,7 +6,7 @@ from fastapi import HTTPException, Request
 from .derived import COMBO, DerivedError, chain_overrides, effective_combo, get_store
 from .settings_api import OverrideError, catalog_of, http_error, normalize, validate_for
 
-JSON_COLS = ("overrides", "effective_overrides", "gcode_meta")
+JSON_COLS = ("overrides", "effective_overrides", "gcode_meta", "benchmark")
 
 
 def prepare(request: Request, printer: str, nozzle: str, filament: str, brick: bool,

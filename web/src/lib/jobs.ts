@@ -1,3 +1,4 @@
+import type { BenchmarkRun } from './benchmarks';
 /** Typed client for the job endpoints of the uckslice backend (snake_case, as served). */
 
 export type JobStatus = 'queued' | 'slicing' | 'done' | 'failed';
@@ -20,6 +21,7 @@ export type ApiJob = {
 	model_id: number | null;
 	slicer_version: string | null;
 	settings_sha256: string | null;
+	benchmark: BenchmarkRun | null;
 	created_at: string;
 	finished_at: string | null;
 };

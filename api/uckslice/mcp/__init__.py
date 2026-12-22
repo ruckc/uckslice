@@ -9,7 +9,7 @@ from starlette.routing import Route
 from .. import readiness, tokens
 from ..auth import mcp_scopes
 from ..auth.config import ALL_SCOPES
-from . import catalog_tools, control, slicing
+from . import calibration_tools, catalog_tools, control, slicing
 from .common import Deps
 
 INSTRUCTIONS = (
@@ -49,6 +49,7 @@ def build_server(app) -> MCPServer:
     slicing.register(mcp, deps)
     control.register(mcp, deps)
     catalog_tools.register(mcp, deps)
+    calibration_tools.register(mcp, deps)
     mcp_scopes.enforce(mcp)
     return mcp
 

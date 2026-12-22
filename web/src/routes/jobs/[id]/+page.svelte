@@ -6,6 +6,7 @@
 	import JobActions from '../../../lib/jobs/JobActions.svelte';
 	import JobLog from '../../../lib/jobs/JobLog.svelte';
 	import { isActive, jobsApi, type ApiJob } from '../../../lib/jobs';
+	import { BENCH_NAMES } from '../../../lib/benchmarks';
 
 	const id = $derived(page.params.id ?? '');
 	let job = $state<ApiJob | null>(null);
@@ -76,6 +77,25 @@
 			{#if job.slicer_version}<span class="muted">{job.slicer_version}</span>{/if}
 			<JobActions {job} {printers} onchange={load} ondeleted={() => goto('/jobs')} />
 		</div>
+		{#if job.benchmark}
+			<section class="bench" aria-label="Calibration run">
+				<h2>Calibration: {BENCH_NAMES[job.benchmark.key] ?? job.benchmark.key}</h2>
+				{#if job.benchmark.sections.length}
+					<table>
+						<thead><tr><th>Part of the print</th><th>Value</th></tr></thead>
+						<tbody>
+							{#each job.benchmark.sections as s (s.where)}
+								<tr><td>{s.where}</td><td>{s.label}</td></tr>
+							{/each}
+						</tbody>
+					</table>
+				{/if}
+				<p class="muted">
+					After printing, record the best part on the
+					<a href={`/models/${job.model_id}`}>model page</a> (Prints, “Best”).
+				</p>
+			</section>
+		{/if}
 		{#if job.send_status === 'failed' && job.send_error}
 			<Alert intent="danger" title="Upload to printer failed">{job.send_error}</Alert>
 		{:else if job.send_status === 'queued' || job.send_status === 'sending'}
@@ -96,6 +116,20 @@
 </Page>
 
 <style>
+	.bench table {
+		border-collapse: collapse;
+		margin: 0.5rem 0;
+	}
+	.bench th,
+	.bench td {
+		text-align: left;
+		padding: 0.2rem 1rem 0.2rem 0;
+		border-bottom: 1px solid var(--tr-border, #ddd);
+	}
+	.bench h2 {
+		font-size: 1rem;
+		margin: 1rem 0 0.25rem;
+	}
 	.muted {
 		opacity: 0.7;
 		font-size: 0.85em;

@@ -1,0 +1,78 @@
+/** Calibration benchmarks (GET/POST /api/benchmarks*; see docs/calibration.md). */
+import { json, req } from './catalog';
+import type { ApiJob } from './jobs';
+
+export type BenchmarkParam = {
+	key: string;
+	label: string;
+	unit: string;
+	min: number;
+	max: number;
+	step: number;
+};
+export type Benchmark = {
+	key: string;
+	name: string;
+	unit: string;
+	summary: string;
+	how_to_read: string;
+	note: string | null;
+	params: BenchmarkParam[];
+	defaults: Record<string, number>;
+};
+export type Section = { label: string; value: number | null; where: string };
+/** What a slice job records about its calibration run. */
+export type BenchmarkRun = {
+	key: string;
+	params: Record<string, number>;
+	unit: string;
+	sections: Section[];
+};
+export type RunView = {
+	print_id: number;
+	job_id: number;
+	model_id: number;
+	at: string;
+	outcome: string;
+	verdict: 'success' | 'failure' | null;
+	pick: number | null;
+	pick_label: string | null;
+	notes: string | null;
+	params: Record<string, number>;
+};
+export type CalibrationResult = {
+	printer: string;
+	nozzle: string;
+	filament: string;
+	benchmark: string;
+	unit: string;
+	prints: number;
+	last: RunView;
+	result: RunView | null;
+};
+
+export const benchmarksApi = {
+	list: (printer: string, nozzle: string, filament: string) =>
+		req<Benchmark[]>(
+			`/benchmarks?${new URLSearchParams({ printer, nozzle, filament }).toString()}`
+		),
+	run: (
+		key: string,
+		body: { printer: string; nozzle: string; filament: string; params: Record<string, number> }
+	) => req<ApiJob>(`/benchmarks/${key}/jobs`, json('POST', body)),
+	results: () => req<CalibrationResult[]>('/benchmarks/results')
+};
+
+/** Values that can be picked as the best section (benchmarks with a sweep). */
+export const pickable = (run: BenchmarkRun | null | undefined) =>
+	(run?.sections ?? []).filter((s) => s.value !== null);
+
+export const BENCH_NAMES: Record<string, string> = {
+	first_layer: 'First layer',
+	temp_tower: 'Temperature tower',
+	flow: 'Flow rate',
+	pressure_advance: 'Pressure advance',
+	retraction: 'Retraction',
+	cube: '20 mm cube',
+	tolerance: 'Fit tolerance'
+};

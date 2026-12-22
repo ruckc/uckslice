@@ -45,7 +45,8 @@
 			label: openRequests.count ? `Printers (${openRequests.count})` : 'Printers',
 			href: '/printers',
 			current: path.startsWith('/printers')
-		}
+		},
+		{ label: 'Calibrate', href: '/calibrate', current: path.startsWith('/calibrate') }
 	]);
 </script>
 

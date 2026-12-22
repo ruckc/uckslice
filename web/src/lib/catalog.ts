@@ -1,3 +1,4 @@
+import type { BenchmarkRun } from './benchmarks';
 /** Model catalog API: models in folders and tags, their G-code versions and the print log. */
 
 export type Stats = {
@@ -53,6 +54,8 @@ export type Version = {
 	};
 	send_status: string | null;
 	stats: Stats;
+	/** set when this version is a calibration run */
+	benchmark: BenchmarkRun | null;
 };
 export type Outcome = 'printing' | 'completed' | 'failed' | 'cancelled';
 export type Verdict = 'success' | 'failure';
@@ -64,6 +67,8 @@ export type Print = {
 	uckprint_job_id: string | null;
 	outcome: Outcome;
 	verdict: Verdict | null;
+	/** benchmark prints: the value of the best section */
+	pick: number | null;
 	notes: string | null;
 	end_reason: string | null;
 	source: 'uckprint' | 'manual';
@@ -81,7 +86,7 @@ export type ModelQuery = {
 	q?: string;
 };
 
-async function req<T>(url: string, init?: RequestInit): Promise<T> {
+export async function req<T>(url: string, init?: RequestInit): Promise<T> {
 	const res = await fetch(`/api${url}`, init);
 	if (!res.ok) {
 		let detail = `${res.status} ${res.statusText}`;
@@ -97,7 +102,7 @@ async function req<T>(url: string, init?: RequestInit): Promise<T> {
 	return res.status === 204 ? (undefined as T) : ((await res.json()) as T);
 }
 
-const json = (method: string, body: unknown): RequestInit => ({
+export const json = (method: string, body: unknown): RequestInit => ({
 	method,
 	headers: { 'content-type': 'application/json' },
 	body: JSON.stringify(body)
@@ -145,7 +150,12 @@ export const catalogApi = {
 	},
 	judge: (
 		printId: number,
-		fields: Partial<{ verdict: Verdict | null; notes: string; outcome: Outcome }>
+		fields: Partial<{
+			verdict: Verdict | null;
+			notes: string;
+			outcome: Outcome;
+			pick: number | null;
+		}>
 	) => req<Print>(`/prints/${printId}`, json('PATCH', fields)),
 	logPrint: (
 		modelId: number,

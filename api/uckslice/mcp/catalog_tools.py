@@ -82,8 +82,12 @@ def register(mcp, deps: Deps) -> None:
 
     @mcp.tool(title="Record print result",
               annotations=ann("Record how a print turned out", destructive=False, idempotent=True))
-    def record_print_result(print_id: int, verdict: Literal["success", "failure"], notes: str | None = None) -> dict:
+    def record_print_result(print_id: int, verdict: Literal["success", "failure"], notes: str | None = None,
+                            pick: float | None = None) -> dict:
         """Record a person's verdict on a logged print (see get_model's prints): success or failure, with notes such
-        as 'warped corners' or 'perfect'. Only record what the user told you; never guess."""
-        return _call(catalog.judge_print, deps.st.db, print_id,
-                     {"verdict": verdict, **({"notes": notes} if notes is not None else {})}, current_principal()[0])
+        as 'warped corners' or 'perfect'. For a benchmark print, pick is the value of the best section (one of the
+        job's benchmark.sections values, e.g. 215 for the 215 °C block). Only record what the user told you; never
+        guess."""
+        fields = {"verdict": verdict, **({"notes": notes} if notes is not None else {}),
+                  **({"pick": pick} if pick is not None else {})}
+        return _call(catalog.judge_print, deps.st.db, print_id, fields, current_principal()[0])

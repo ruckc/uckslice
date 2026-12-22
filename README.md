@@ -59,6 +59,10 @@ uckprint finds the printer ready with the job's filament and nozzle. See [docs/u
 version (exact settings, slicer build) and a log of its prints: uckprint reports each print and its outcome, and you mark it
 a success or failure. See [docs/catalog.md](docs/catalog.md).
 
+**Calibrate:** benchmark prints (first layer, temperature tower, flow, pressure advance, retraction, cube, fit tolerance)
+sliced with the sweep applied to the G-code; mark the best section of each print and the Calibrate page keeps what each
+printer, nozzle and filament needs. See [docs/calibration.md](docs/calibration.md).
+
 ## Repository layout
 
 | Path | What |

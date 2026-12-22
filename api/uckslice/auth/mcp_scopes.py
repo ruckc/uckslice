@@ -11,6 +11,7 @@ TOOL_SCOPES = {
     "list_printers": SCOPE_READ, "list_profiles": SCOPE_READ, "get_job": SCOPE_READ, "list_jobs": SCOPE_READ,
     "get_gcode_preview": SCOPE_READ, "get_printer_status": SCOPE_READ,
     "list_models": SCOPE_READ, "get_model": SCOPE_READ, "organize_model": SCOPE_SLICE, "record_print_result": SCOPE_SLICE,
+    "list_benchmarks": SCOPE_READ, "calibration_results": SCOPE_READ, "run_benchmark": SCOPE_SLICE,
     "upload_model": SCOPE_SLICE, "submit_slice_job": SCOPE_SLICE, "send_job_to_printer": SCOPE_SLICE,
     "start_print": SCOPE_PRINT, "request_operator_action": SCOPE_PRINT,
 }

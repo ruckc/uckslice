@@ -1,0 +1,67 @@
+# Calibration benchmarks
+
+The **Calibrate** page (`/calibrate`) slices test prints that tune a printer for a nozzle and filament, and keeps what
+each one found. A benchmark run is a normal slice job: send it to uckprint, print it, then on its model page mark the
+best section (e.g. the 215 °C block). Calibrate then shows the latest result per printer, nozzle, filament and benchmark.
+Code: `api/uckslice/benchmarks.py` (models, sweep), `api/uckslice/calibration.py` (API); schema: migration
+`0005_benchmarks.sql`.
+
+## The benchmarks
+
+| Benchmark | Model | Varies | Pick |
+|---|---|---|---|
+| First layer | five single-layer 30 mm squares: four corners (25 mm in) and the center of that printer's bed | nothing | verdict + notes (which square was off) |
+| Temperature tower | 10 mm blocks, each with a 45° overhang; a groove marks each boundary | nozzle temperature per block (M104), default 225→195 °C for PLA | best block |
+| Flow rate | a row of 15 mm pads, a tab on the first one | extrusion per pad, default −20…+20 % | best top surface; new flow ratio = current × (1 + pick/100) |
+| Pressure advance | hollow 60 mm square tower (1 wall, no infill or top) | Marlin `M900 K` every 2 mm, default 0…0.1 | sharpest corners |
+| Retraction | two 6 mm pillars 38 mm apart | retraction length every 2 mm, default 0.2…2.0 mm | shortest without strings |
+| 20 mm cube | cube | nothing | verdict + measured X/Y/Z in notes |
+| Fit tolerance | 16 mm frames with a 10 mm hole, and loose pegs 1 mm taller per step | peg clearance, default 0.1…0.5 mm | smallest clearance that fits |
+
+The job page lists which part of the print got which value. Start, end and step are adjustable within limits (at
+most 20 sections; 15 temperature blocks; 11 flow pads that also fit the bed).
+
+## How the sweep is applied
+
+OrcaSlicer's own calibration tests set values per layer from its GUI; the CLI uckslice runs can't, and its tower models
+are too tall to use uncut (the temperature tower is 370 mm). So uckslice generates each model itself (closed meshes
+written as STL, centered on the printer's bed) and edits the sliced G-code:
+
+- **Per height** (temperature, pressure advance): after Orca's `;Z:` marker of the first layer in a new section it
+  inserts `M104 S…` or `M900 K…`. The temperature tower's first block comes from the profile: the run overrides
+  `nozzle_temperature` and `nozzle_temperature_initial_layer` with the start value. Pressure advance turns Orca's own
+  `enable_pressure_advance` off so nothing else sets K.
+- **Retraction**: each retract (`G1 E-…` without a move) and the following unretract get the section's length. The
+  run turns off `wipe` and retract-on-layer-change so every retraction is a plain one. The start G-code is untouched.
+- **Flow**: every extruding move after the first layer change is scaled by its pad's factor; the pad is found from the
+  move's X position within the pads' extent (no skirt or brim, so only pads print).
+
+Edits need relative extrusion (`M83`, set by the base machine profile); a run fails clearly otherwise. The edited
+G-code is what the catalog hashes and what goes to uckprint.
+
+Verified with the real engine image: all seven benchmarks slice on both printers; the temperature tower gets one
+M104 per block, pressure advance one M900 per section, retraction 0.2–2.0 mm by height, and the flow pads measure
+exactly 0.80–1.20 × extrusion per mm.
+
+**Firmware:** pressure advance needs Marlin with `LIN_ADVANCE`; without it M900 is ignored and every section looks the
+same.
+
+## Results
+
+- Prints of a benchmark job are logged like any print (from uckprint's events, or by hand). On the model page the
+  Prints table has a **Best** column listing that run's sections; the choice is stored as `prints.pick`.
+- `GET /api/benchmarks/results` (and the Calibrate page) gives, per printer, nozzle, filament and benchmark: the
+  number of prints, the latest one, and the latest result (pick or verdict).
+- Applying a result to the profiles (e.g. the filament temperature) is still by hand: edit the profile or save a
+  derived profile.
+
+## API
+
+| Method | Path | |
+|---|---|---|
+| GET | `/api/benchmarks?printer=&nozzle=&filament=` | the benchmarks, with parameters and the defaults for that combination |
+| POST | `/api/benchmarks/{key}/jobs` | `{printer, nozzle, filament, params?}`: generate the model (catalog folder *Calibration*, tags `calibration` and the benchmark) and queue its slice; returns the job with `benchmark.sections` |
+| GET | `/api/benchmarks/results` | results as above |
+| PATCH | `/api/prints/{id}` | `{pick}`: one of the run's section values (422 otherwise) |
+
+MCP: `list_benchmarks`, `run_benchmark`, `calibration_results`; `record_print_result` takes `pick`.

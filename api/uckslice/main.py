@@ -9,7 +9,7 @@ from fastapi.responses import FileResponse
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from pydantic import BaseModel
 
-from . import auth, camera, catalog, notify, push
+from . import auth, calibration, camera, catalog, notify, push
 from .auth import identity
 from .config import Settings
 from .db import DB
@@ -83,6 +83,7 @@ def create_app(settings: Settings | None = None, engine: EngineAdapter | None = 
     app.include_router(status_router)  # /api/printers/{id}/status  (#25)
     app.include_router(catalog.router)  # /api/models, /api/folders, /api/tags, /api/prints
     app.include_router(camera.router)  # /api/cameras/* (relayed from uckprint)
+    app.include_router(calibration.router)  # /api/benchmarks/*
 
     def printer_view(st, pid):
         p = st.printers[pid]
@@ -164,10 +165,20 @@ def create_app(settings: Settings | None = None, engine: EngineAdapter | None = 
             name = catalog.safe_filename(model.filename if model is not None and model_id is not None else cm["filename"])
         except catalog.CatalogError as e:
             raise HTTPException(422 if e.status == 404 else e.status, e.message)
+        jid = insert_job(st, printer, nozzle, filament, brick_layers, opts, name, cm["id"], src,
+                         None if src is not None else model.file)
+        return job_view(st, jid)
+
+    def insert_job(st, printer, nozzle, filament, brick_layers, opts, name, model_id, src=None, stream=None,
+                   benchmark: dict | None = None) -> int:
+        """Queue a slice job of catalog model `model_id`: link the catalog file `src` into the job, or write `stream`
+        (an upload of the plate's arrangement)."""
         jid = st.db.insert("INSERT INTO jobs(printer,nozzle,filament,brick_layers,model_name,status,overrides,"
-                           "derived_profile,effective_overrides,model_id) VALUES(?,?,?,?,?, 'queued',?,?,?,?) RETURNING id",
+                           "derived_profile,effective_overrides,model_id,benchmark) "
+                           "VALUES(?,?,?,?,?, 'queued',?,?,?,?,?) RETURNING id",
                            (printer, nozzle, filament, bool(brick_layers), name, json.dumps(opts["overrides"]),
-                            opts["derived_profile"], json.dumps(opts["effective"]), cm["id"]))
+                            opts["derived_profile"], json.dumps(opts["effective"]), model_id,
+                            json.dumps(benchmark) if benchmark else None))
         d = st.s.data_dir / "jobs" / str(jid)
         d.mkdir(parents=True, exist_ok=True)
         mp = d / name
@@ -175,11 +186,11 @@ def create_app(settings: Settings | None = None, engine: EngineAdapter | None = 
             catalog.link_or_copy(src, mp)
         else:
             with open(mp, "wb") as f:
-                while chunk := model.file.read(1 << 20):
+                while chunk := stream.read(1 << 20):
                     f.write(chunk)
         st.db.execute("UPDATE jobs SET model_path=? WHERE id=?", (str(mp), jid))
         st.queue.submit(jid)
-        return job_view(st, jid)
+        return jid
 
     def job_view(st, jid):
         j = st.db.one("SELECT * FROM jobs WHERE id=?", (jid,))
@@ -190,6 +201,8 @@ def create_app(settings: Settings | None = None, engine: EngineAdapter | None = 
         j["brick_layers"] = bool(j["brick_layers"])
         j["sent"] = j["send_status"] == "sent"
         return decorate_job(j)
+
+    app.state.insert_job, app.state.job_view = insert_job, job_view  # used by the benchmarks router
 
     @app.get("/api/jobs")
     def list_jobs(request: Request):

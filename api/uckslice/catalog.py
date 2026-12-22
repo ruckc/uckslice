@@ -378,7 +378,16 @@ def version_view(db, j: dict) -> dict:
             "slicer_version": j["slicer_version"], "engine_image": j["engine_image"],
             "settings_sha256": j["settings_sha256"], "gcode_sha256": j["gcode_sha256"],
             "gcode": json.loads(j["gcode_meta"] or "{}"), "send_status": j["send_status"],
+            "benchmark": benchmark_view(j.get("benchmark")),
             "stats": _stats(db, "job_id", j["id"])}
+
+
+def benchmark_view(raw: str | None) -> dict | None:
+    """A job's calibration run as the UI needs it: which benchmark, its parameters and sections (not the G-code edit)."""
+    if not raw:
+        return None
+    b = json.loads(raw)
+    return {k: b.get(k) for k in ("key", "params", "unit", "sections")}
 
 
 def model_detail(db, mid: int) -> dict:
@@ -448,6 +457,17 @@ def judge_print(db, pid: int, fields: dict, actor: str | None) -> dict:
         sets.append("verdict=?"); args.append(fields["verdict"])
     if "notes" in fields:
         sets.append("notes=?"); args.append((fields["notes"] or "")[:10_000] or None)
+    if "pick" in fields:
+        pick = fields["pick"]
+        if pick is not None:
+            j = db.one("SELECT benchmark FROM jobs WHERE id=?", (p["job_id"],)) if p["job_id"] else None
+            values = [s["value"] for s in (json.loads(j["benchmark"]) if j and j["benchmark"] else {}).get("sections", [])
+                      if s.get("value") is not None]
+            if not values:
+                raise CatalogError(422, "this print is not of a benchmark with values to pick from")
+            if not any(abs(v - pick) < 1e-9 for v in values):
+                raise CatalogError(422, f"pick must be one of the sections' values: {values}")
+        sets.append("pick=?"); args.append(pick)
     if p["source"] == "manual" and "outcome" in fields:
         if fields["outcome"] not in ENDED:
             raise CatalogError(422, f"outcome must be one of {ENDED}")
@@ -513,6 +533,7 @@ class ModelPatch(BaseModel):
 class PrintPatch(BaseModel):
     verdict: Literal["success", "failure"] | None = None
     notes: str | None = None
+    pick: float | None = None  # benchmark prints: the value of the best section
     outcome: Literal["completed", "failed", "cancelled"] | None = None
 
 
