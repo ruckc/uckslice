@@ -75,7 +75,7 @@ def settings(tmp_path, fake_orca, database_url):
     return Settings(data_dir=tmp_path / "data", profiles_dir=HERE / "fixtures" / "profiles", printers_file=pf,
                     orca_bin=str(fake_orca), orca_xvfb=False, database_url=database_url,
                     uckprint_url=UCKPRINT, uckprint_token="upk_test", uckprint_events=False,
-                    public_url="https://slice.example.test")
+                    public_url="https://slice.example.test", seed_benchmarks=False)
 
 
 @pytest.fixture

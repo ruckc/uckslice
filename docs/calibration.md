@@ -1,10 +1,12 @@
 # Calibration benchmarks
 
-The **Calibrate** page (`/calibrate`) slices test prints that tune a printer for a nozzle and filament, and keeps what
-each one found. A benchmark run is a normal slice job: send it to uckprint, print it, then on its model page mark the
-best section (e.g. the 215 °C block). Calibrate then shows the latest result per printer, nozzle, filament and benchmark.
+Benchmarks are test prints that tune a printer for a nozzle and filament. Each one is a model in the catalog's
+**Calibration** folder (added for every printer at startup, with that printer's default sweep; set
+`UCKSLICE_SEED_BENCHMARKS=0` to skip). Open one in the slicer (`/models/<id>/slice`): instead of custom settings it
+shows the sweep (start, end, step), and slicing generates the model for those values. A benchmark run is a normal slice job: send it to uckprint, print it, then on its model page mark the
+best section (e.g. the 215 °C block). The **Calibrate** page (`/calibrate`) links each benchmark to its model and shows the latest result per printer, nozzle, filament and benchmark.
 Code: `api/uckslice/benchmarks.py` (models, sweep), `api/uckslice/calibration.py` (API); schema: migration
-`0005_benchmarks.sql`.
+`0005_benchmarks.sql`, `0006_benchmark_models.sql` (`models.benchmark`).
 
 ## The benchmarks
 
@@ -59,7 +61,7 @@ same.
 
 | Method | Path | |
 |---|---|---|
-| GET | `/api/benchmarks?printer=&nozzle=&filament=` | the benchmarks, with parameters and the defaults for that combination |
+| GET | `/api/benchmarks/{printer}/{nozzle}/{filament}` | the benchmarks, with parameters, the defaults for that combination and `model_id` (the catalog model to open in the slicer) |
 | POST | `/api/benchmarks/{key}/jobs` | `{printer, nozzle, filament, params?}`: generate the model (catalog folder *Calibration*, tags `calibration` and the benchmark) and queue its slice; returns the job with `benchmark.sections` |
 | GET | `/api/benchmarks/results` | results as above |
 | PATCH | `/api/prints/{id}` | `{pick}`: one of the run's section values (422 otherwise) |

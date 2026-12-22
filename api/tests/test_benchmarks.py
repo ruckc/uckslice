@@ -165,7 +165,7 @@ def wait_done(client, jid):
 
 
 def test_run_benchmark_end_to_end(rc, uckprint, settings):
-    lst = rc.get("/api/benchmarks", params={"printer": "ender5", "nozzle": "0.4", "filament": "petg"}).json()
+    lst = rc.get("/api/benchmarks/ender5/0.4/petg").json()
     assert [b["key"] for b in lst] == list(bm.BENCHMARKS)
     tt = next(b for b in lst if b["key"] == "temp_tower")
     assert tt["defaults"] == {"start": 255, "end": 225, "step": 5} and tt["unit"] == "°C"
@@ -236,3 +236,18 @@ def test_mcp_tools(rc, uckprint):
     with pytest.raises(ToolError, match="unknown benchmark"):
         call(app, "run_benchmark", benchmark="nope", printer="ender5", nozzle="0.4", filament="pla")
     assert call(app, "calibration_results") == []
+
+
+def test_seeded_benchmark_models_in_the_catalog(settings, tmp_path, uckprint):
+    s = replace(settings, profiles_dir=PROFILES, profiles_override_dir=tmp_path / "ovr", seed_benchmarks=True)
+    with TestClient(create_app(s)) as c:
+        cal = c.get("/api/folders").json()["folders"]
+        assert [f["name"] for f in cal] == ["Calibration"] and cal[0]["models"] == 14  # 7 benchmarks x 2 printers
+        models = c.get("/api/models", params={"folder_id": cal[0]["id"]}).json()
+        assert {m["benchmark"] for m in models} == set(bm.BENCHMARKS)
+        lst = c.get("/api/benchmarks/a350/0.4/pla").json()
+        tt = next(b for b in lst if b["key"] == "temp_tower")
+        m = c.get(f"/api/models/{tt['model_id']}").json()
+        assert m["benchmark"] == "temp_tower" and m["name"] == "Temperature tower (7 blocks)"
+    with TestClient(create_app(s)) as c:  # restart: nothing added twice
+        assert c.get("/api/folders").json()["folders"][0]["models"] == 14

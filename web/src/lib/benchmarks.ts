@@ -19,6 +19,8 @@ export type Benchmark = {
 	note: string | null;
 	params: BenchmarkParam[];
 	defaults: Record<string, number>;
+	/** the catalog model with the default parameters for this printer: open it in the slicer */
+	model_id: number | null;
 };
 export type Section = { label: string; value: number | null; where: string };
 /** What a slice job records about its calibration run. */
@@ -54,7 +56,7 @@ export type CalibrationResult = {
 export const benchmarksApi = {
 	list: (printer: string, nozzle: string, filament: string) =>
 		req<Benchmark[]>(
-			`/benchmarks?${new URLSearchParams({ printer, nozzle, filament }).toString()}`
+			`/benchmarks/${[printer, nozzle, filament].map(encodeURIComponent).join('/')}`
 		),
 	run: (
 		key: string,

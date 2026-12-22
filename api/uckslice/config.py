@@ -16,6 +16,7 @@ class Settings:
     uckprint_token: str | None = None  # upk_ bearer token (secret)
     uckprint_events: bool = True  # follow GET /events for push notifications
     public_url: str | None = None  # https://slice.ruck.io: links to jobs in uckprint (source.url)
+    seed_benchmarks: bool = True  # put the calibration benchmark models in the catalog at startup
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -32,4 +33,5 @@ class Settings:
             uckprint_token=os.environ.get("UCKSLICE_UCKPRINT_TOKEN") or None,
             uckprint_events=os.environ.get("UCKSLICE_UCKPRINT_EVENTS", "1") != "0",
             public_url=os.environ.get("UCKSLICE_PUBLIC_URL") or None,
+            seed_benchmarks=os.environ.get("UCKSLICE_SEED_BENCHMARKS", "1") != "0",
         )

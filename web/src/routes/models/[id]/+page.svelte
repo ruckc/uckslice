@@ -131,7 +131,7 @@
 	const short = (h: string | null) => (h ? h.slice(0, 8) : '–');
 	const crumbs = $derived([
 		{ label: 'Models', href: '/models' },
-		...(m?.folder_path ?? []).map((f) => ({ label: f.name, href: `/models?folder=${f.id}` })),
+		...(m?.folder_path ?? []).map((f) => ({ label: f.name, href: `/models/folders/${f.id}` })),
 		{ label: m?.name ?? id, href: `/models/${id}` }
 	]);
 	const folderChoices = $derived([{ value: 0, label: 'Unfiled' }, ...folderOptions(folders)]);
@@ -224,7 +224,7 @@
 					)}{m.created_by ? ` by ${m.created_by}` : ''}
 				</p>
 				<div class="actions">
-					<Button intent="primary" href={`/?model=${m.id}`}>Slice this model</Button>
+					<Button intent="primary" href={`/models/${m.id}/slice`}>Slice this model</Button>
 					<Button variant="tonal" href={catalogApi.fileUrl(m.id)} download={m.filename}>
 						Download
 					</Button>

@@ -267,11 +267,19 @@ def update_folder(db, fid: int, name: str | None, parent_id: int | None, move: b
 
 
 def delete_folder(db, fid: int) -> None:
-    _folder(db, fid)
-    if db.one("SELECT id FROM folders WHERE parent_id=? LIMIT 1", (fid,)) or \
-            db.one("SELECT id FROM models WHERE folder_id=? LIMIT 1", (fid,)):
-        raise CatalogError(409, "folder is not empty: move or delete its models and subfolders first")
-    db.execute("DELETE FROM folders WHERE id=?", (fid,))
+    """Delete a folder. Nothing in it is deleted: its models and subfolders move up to its parent (or Unfiled and
+    the top level). A subfolder whose name the parent already has is a 409: rename one of them first."""
+    f = _folder(db, fid)
+    parent = f["parent_id"]
+    for sub in db.all("SELECT name FROM folders WHERE parent_id=?", (fid,)):
+        if db.one("SELECT id FROM folders WHERE COALESCE(parent_id,0)=? AND lower(name)=lower(?) AND id<>?",
+                  (parent or 0, sub["name"], fid)):
+            raise CatalogError(409, f"can't move subfolder {sub['name']!r} up: the parent already has a folder with "
+                                    "that name; rename one of them first")
+    with db.transaction() as tx:
+        tx.execute("UPDATE models SET folder_id=?, updated_at=now() WHERE folder_id=?", (parent, fid))
+        tx.execute("UPDATE folders SET parent_id=? WHERE parent_id=?", (parent, fid))
+        tx.execute("DELETE FROM folders WHERE id=?", (fid,))
 
 
 def subfolder_ids(db, fid: int) -> list[int]:
@@ -297,7 +305,7 @@ def _stats(db, col: str, val) -> dict:
 
 def model_view(db, m: dict) -> dict:
     return {**{k: m[k] for k in ("id", "name", "filename", "sha256", "size_bytes", "folder_id", "notes",
-                                 "created_by", "created_at", "updated_at")},
+                                 "created_by", "created_at", "updated_at")}, "benchmark": m.get("benchmark"),
             "tags": [r["tag"] for r in db.all("SELECT tag FROM model_tags WHERE model_id=? ORDER BY tag", (m["id"],))],
             "folder_path": folder_path(db, m["folder_id"]),
             "versions": db.one("SELECT count(*) AS n FROM jobs WHERE model_id=? AND status='done'", (m["id"],))["n"],

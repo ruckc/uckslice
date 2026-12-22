@@ -94,7 +94,7 @@ domain name), `UCKSLICE_SESSION_SECRET` and at least one OIDC provider (Google f
 
 ## Custom settings and derived profiles
 
-The Slice page has a Cura-style **Custom settings** panel (search, Orca's category tree, Basic/Advanced/Expert visibility,
+The slicer (`/models/<id>/slice`, from a catalog model) has a Cura-style **Custom settings** panel (search, Orca's category tree, Basic/Advanced/Expert visibility,
 modified markers with per-setting reset) generated from `profiles/settings_catalog.json`; the same panel is available in the
 profile fragment editor ("Settings panel"). Per-job overrides go to `POST /api/jobs` as the JSON field `overrides` and are
 validated against the catalog and `profiles/validate.py`. **Derived profiles** (`/profiles/derived`, `/api/derived-profiles`)

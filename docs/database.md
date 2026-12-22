@@ -57,6 +57,11 @@ notes. `app_state` holds the uckprint event stream position (last event id, last
 which value) and the G-code edit that was applied. `prints.pick` is the value of the section a person judged best. See
 [calibration.md](calibration.md).
 
+## Benchmark models (0006)
+
+`models.benchmark` names the benchmark a catalog model is (the seeded models in the Calibration folder, and every model a
+run generated); the slicer then offers the sweep instead of custom settings.
+
 ## Tests
 
 `pytest` needs a real Postgres. Set `UCKSLICE_TEST_DATABASE_URL` (admin URL, e.g.

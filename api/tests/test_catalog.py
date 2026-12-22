@@ -78,7 +78,18 @@ def test_folders_tree_moves_and_filters(client):
     assert r.json()["folder_path"] == [{"id": parts["id"], "name": "Parts"}, {"id": garage["id"], "name": "Garage"}]
     assert r.json()["tags"] == ["bracket"] and r.json()["notes"] == "M4"
     assert client.get("/api/tags").json() == [{"tag": "bracket", "models": 1}, {"tag": "hook", "models": 1}]
-    assert client.delete(f"/api/folders/{garage['id']}").status_code == 409  # not empty
+    # deleting a folder keeps what is in it: models and subfolders move up
+    tmp = client.post("/api/folders", json={"name": "Tmp", "parent_id": parts["id"]}).json()
+    sub = client.post("/api/folders", json={"name": "Sub", "parent_id": tmp["id"]}).json()
+    client.patch(f"/api/models/{a['id']}", json={"folder_id": tmp["id"]})
+    assert client.delete(f"/api/folders/{tmp['id']}").status_code == 204
+    assert client.get(f"/api/models/{a['id']}").json()["folder_id"] == parts["id"]
+    assert client.patch(f"/api/folders/{sub['id']}", json={"name": "Sub"}).json()["parent_id"] == parts["id"]
+    client.patch(f"/api/models/{a['id']}", json={"folder_id": None})
+    dup = client.post("/api/folders", json={"name": "Garage", "parent_id": sub["id"]}).json()
+    assert client.delete(f"/api/folders/{sub['id']}").status_code == 409  # Parts already has a Garage
+    client.delete(f"/api/folders/{dup['id']}")
+    client.delete(f"/api/folders/{sub['id']}")
     r = client.patch(f"/api/folders/{garage['id']}", json={"move": True, "parent_id": None, "name": "Shed"})
     assert r.json()["parent_id"] is None and r.json()["name"] == "Shed"
     assert client.delete(f"/api/folders/{parts['id']}").status_code == 204

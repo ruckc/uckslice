@@ -2,7 +2,10 @@
 
 uckslice keeps a catalog of the models you print. For each model it keeps every G-code version sliced from it (with the exact
 settings and slicer build) and a log of every print with your success/failure verdict. Models are organized in nested
-folders and with free-form tags. Web UI: **Models** (`/models`, `/models/<id>`). Code: `api/uckslice/catalog.py`;
+folders and with free-form tags. The catalog is the start page: upload a model there (one file opens straight in the
+slicer), then slice it from its page. Web UI paths: `/models` (all), `/models/unfiled`, `/models/folders/<id>`,
+`/models/<id>` and the slicer `/models/<id>/slice`; `/` redirects to `/models`. The left panel is one tree of folders and
+model files with search in its title bar (matches show under their folders) and a **New folder** button. Code: `api/uckslice/catalog.py`;
 schema: migration `0004_catalog.sql`.
 
 ## Models
@@ -11,7 +14,7 @@ schema: migration `0004_catalog.sql`.
   name) returns the existing entry. Files live content-addressed under `<data_dir>/catalog/<sha256>/<filename>`; a slice
   job gets a hard link (a copy across filesystems) in its own directory.
 - **Every slice lands in the catalog.** `POST /api/jobs` with a new `model` upload catalogs it (unfiled) and links the job.
-  Slicing from the catalog (the model page's **Slice this model**, i.e. `/?model=<id>`, or `model_id` on
+  Slicing from the catalog (the model page's **Slice this model**, i.e. `/models/<id>/slice`, or `model_id` on
   `POST /api/jobs` / MCP `submit_slice_job`) links the job to that model; when the plate re-arranged the model the
   uploaded copy is sliced, still as a version of the same model.
 - Jobs from before the catalog are catalogued once at startup (`catalog.backfill`).
@@ -20,8 +23,9 @@ schema: migration `0004_catalog.sql`.
 ## Folders and tags
 
 - Folders nest to any depth; names are unique (case-insensitive) among siblings and may not contain `/`. A model is in at
-  most one folder (or **Unfiled**). Browsing a folder includes its subfolders. Drag folders in the tree to nest them;
-  right-click for rename, move to top level and delete (only empty folders can be deleted).
+  most one folder (or **Unfiled**). Browsing a folder includes its subfolders. Drag folders and models in the tree to move them;
+  each folder row has a ⋮ menu (also on right-click): new subfolder, rename, move to top level and delete. Deleting a
+  folder keeps what is in it: its models and subfolders move up to its parent (409 if a subfolder's name clashes there).
 - Tags are lowercase (letters, digits, space and `. + # / - _`, at most 40 characters); filter by several tags at once (a model must have all of them).
 
 ## G-code versions

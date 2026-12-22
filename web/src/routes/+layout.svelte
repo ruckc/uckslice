@@ -24,8 +24,8 @@
 			: null
 	);
 	const accountItems = [
-		{ label: 'MCP tokens', href: '/settings/tokens' },
-		{ label: 'Notifications', href: '/settings/notifications' }
+		{ label: 'MCP tokens', href: '/settings/tokens', icon: 'key' },
+		{ label: 'Notifications', href: '/settings/notifications', icon: 'bell' }
 	];
 	onMount(() => {
 		initInstallPrompt();
@@ -37,16 +37,21 @@
 		return poll(refreshOpenRequests);
 	});
 	const items = $derived([
-		{ label: 'Slice', href: '/', current: path === '/' },
-		{ label: 'Models', href: '/models', current: path.startsWith('/models') },
-		{ label: 'Jobs', href: '/jobs', current: path.startsWith('/jobs') },
-		{ label: 'Profiles', href: '/profiles', current: path.startsWith('/profiles') },
+		{ label: 'Models', href: '/models', icon: 'layers', current: path.startsWith('/models') },
+		{ label: 'Jobs', href: '/jobs', icon: 'list', current: path.startsWith('/jobs') },
+		{ label: 'Profiles', href: '/profiles', icon: 'cog', current: path.startsWith('/profiles') },
 		{
 			label: openRequests.count ? `Printers (${openRequests.count})` : 'Printers',
 			href: '/printers',
+			icon: 'print',
 			current: path.startsWith('/printers')
 		},
-		{ label: 'Calibrate', href: '/calibrate', current: path.startsWith('/calibrate') }
+		{
+			label: 'Calibrate',
+			href: '/calibrate',
+			icon: 'chart',
+			current: path.startsWith('/calibrate')
+		}
 	]);
 </script>
 
@@ -59,10 +64,18 @@
 	{accountItems}
 	onsignout={logout}
 	labels={{ signOut: 'Log out' }}
+	navToggle="always"
+	peekOnHover
 >
-	{#snippet sidebar()}
-		<NavList label="Main" orientation="vertical" {items} />
-		{#if installable}
+	{#snippet sidebar({ collapsed, peeking })}
+		<!-- the app drawer: a drawer on phones, a docked list or (collapsed) an icon rail above -->
+		<NavList
+			label="Main"
+			orientation="vertical"
+			{items}
+			collapseLabelBelow={collapsed && !peeking ? 100000 : undefined}
+		/>
+		{#if installable && (!collapsed || peeking)}
 			<Button size="sm" variant="minimal" onclick={promptInstall}>Install app</Button>
 		{/if}
 	{/snippet}

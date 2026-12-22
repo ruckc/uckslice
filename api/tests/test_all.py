@@ -287,7 +287,7 @@ def test_db_wrapper_and_migrations(settings):
     from uckslice.db import DB
     db = DB(settings.database_url)
     db.migrate()  # idempotent
-    assert [r["version"] for r in db.all("SELECT version FROM schema_migrations")] == ["0001_initial", "0002_send_status", "0003_uckprint", "0004_catalog", "0005_benchmarks"]
+    assert [r["version"] for r in db.all("SELECT version FROM schema_migrations")] == ["0001_initial", "0002_send_status", "0003_uckprint", "0004_catalog", "0005_benchmarks", "0006_benchmark_models"]
     jid = db.insert("INSERT INTO jobs(printer,status) VALUES(?,'queued') RETURNING id", ("a",))
     row = db.one("SELECT * FROM jobs WHERE id=?", (jid,))
     assert row["sent"] is False and len(row["created_at"]) == 19 and row["finished_at"] is None

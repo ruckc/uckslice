@@ -1,5 +1,6 @@
 """Calibration REST API: list the benchmarks, start a run (a catalog model in "Calibration" + a slice job that carries
 the sweep), and summarize what each printer/nozzle/filament has learned. See docs/calibration.md."""
+import hashlib
 import json
 
 from fastapi import APIRouter, HTTPException, Request
@@ -52,6 +53,8 @@ def start_run(request: Request, key: str, printer: str, nozzle: str, filament: s
                                        tags=["calibration", key.replace("_", "-")], actor=actor)
     except catalog.CatalogError as e:
         raise HTTPException(e.status, e.message)
+    if m.get("benchmark") != key:
+        st.db.execute("UPDATE models SET benchmark=? WHERE id=?", (key, m["id"]))
     src = catalog.model_file(st.s.data_dir, m)
     b = benchmarks.get(key)
     return st.insert_job(st, printer, nozzle, filament, False, opts, plan.filename, m["id"], src,
@@ -82,10 +85,16 @@ def results(db) -> list[dict]:
     return list(out.values())
 
 
-@router.get("/api/benchmarks")
+@router.get("/api/benchmarks/{printer}/{nozzle}/{filament}")
 def r_benchmarks(request: Request, printer: str, nozzle: str, filament: str):
-    pr = _printer(request.app.state, printer)
-    return [b.info(pr, nozzle, filament) for b in benchmarks.BENCHMARKS.values()]
+    """The benchmarks, with parameters, defaults for this combination and the catalog model to open in the slicer."""
+    st = request.app.state
+    pr = _printer(st, printer)
+    out = []
+    for b in benchmarks.BENCHMARKS.values():
+        m = _default_model(st.db, st.s.data_dir, b.key, pr, create=True)
+        out.append({**b.info(pr, nozzle, filament), "model_id": m["id"] if m else None})
+    return out
 
 
 @router.post("/api/benchmarks/{key}/jobs", status_code=201)
@@ -98,3 +107,30 @@ def r_run(key: str, body: RunBody, request: Request):
 @router.get("/api/benchmarks/results")
 def r_results(request: Request):
     return results(request.app.state.db)
+
+
+def _default_model(db, data_dir, key: str, pr: dict, actor: str | None = None, create: bool = False) -> dict | None:
+    """The catalog model of a benchmark with its default parameters (0.4 mm nozzle, PLA) for printer `pr`."""
+    plan, _ = benchmarks.make_plan(key, None, pr, "0.4", "pla")
+    data = benchmarks.stl(plan.mesh, plan.model_name)
+    m = db.one("SELECT * FROM models WHERE sha256=?", (hashlib.sha256(data).hexdigest(),))
+    if m is None and create:
+        m, _ = catalog.add_model_bytes(db, data_dir, data, plan.filename, name=plan.model_name,
+                                       folder_id=calibration_folder(db),
+                                       tags=["calibration", key.replace("_", "-")], actor=actor)
+    if m is not None and m.get("benchmark") != key:
+        db.execute("UPDATE models SET benchmark=? WHERE id=?", (key, m["id"]))
+        m = {**m, "benchmark": key}
+    return m
+
+
+def seed(db, data_dir, printers: dict) -> int:
+    """Put every benchmark's default model in the catalog (Calibration folder), so it can be browsed and sliced from
+    there. Idempotent: same bytes, same model. Benchmarks that depend on the printer (first layer) get one per printer."""
+    n = 0
+    for key in benchmarks.BENCHMARKS:
+        for pid, p in printers.items():
+            before = db.one("SELECT count(*) AS n FROM models")["n"]
+            _default_model(db, data_dir, key, {**p, "id": pid}, create=True)
+            n += db.one("SELECT count(*) AS n FROM models")["n"] - before
+    return n

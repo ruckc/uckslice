@@ -1,16 +1,5 @@
 <script lang="ts">
-	import { goto } from '$app/navigation';
-	import {
-		Badge,
-		Button,
-		Callout,
-		Card,
-		NumberInput,
-		Page,
-		Panel,
-		Select,
-		toasts
-	} from '@ruckc/truss-ui';
+	import { Badge, Button, Callout, Card, Page, Panel, Select } from '@ruckc/truss-ui';
 	import { onMount } from 'svelte';
 	import { api, type Printer } from '../../lib/api';
 	import {
@@ -26,9 +15,7 @@
 	let nozzle = $state<string | null>('0.4');
 	let filament = $state<string | null>('pla');
 	let list = $state<Benchmark[]>([]);
-	let values = $state<Record<string, Record<string, number | null>>>({});
 	let results = $state<CalibrationResult[]>([]);
-	let busy = $state<string | null>(null);
 	let error = $state('');
 
 	const current = $derived(printers.find((p) => p.id === printer));
@@ -59,37 +46,10 @@
 			.list(p, n, f)
 			.then((l) => {
 				list = l;
-				values = Object.fromEntries(l.map((b) => [b.key, { ...b.defaults }]));
 				error = '';
 			})
 			.catch((e) => (error = e instanceof Error ? e.message : String(e)));
 	});
-
-	/** How many sections a start/end/step gives (null when the inputs are incomplete). */
-	function count(b: Benchmark): number | null {
-		const v = values[b.key] ?? {};
-		if (!b.params.length) return null;
-		const { start, end, step } = v;
-		if (start == null || end == null || !step) return null;
-		return Math.round(Math.abs(end - start) / step) + 1;
-	}
-
-	async function run(b: Benchmark) {
-		if (!printer || !nozzle || !filament) return;
-		busy = b.key;
-		try {
-			const params = Object.fromEntries(
-				Object.entries(values[b.key] ?? {}).filter(([, v]) => v !== null)
-			) as Record<string, number>;
-			const job = await benchmarksApi.run(b.key, { printer, nozzle, filament, params });
-			toasts.success(`${b.name}: slicing`);
-			await goto(`/jobs/${job.id}`);
-		} catch (e) {
-			toasts.danger(e instanceof Error ? e.message : String(e));
-		} finally {
-			busy = null;
-		}
-	}
 
 	function resultText(r: CalibrationResult): string {
 		const x = r.result;
@@ -104,10 +64,10 @@
 	subtitle="Benchmark prints to tune each printer, nozzle and filament, with what each run found"
 >
 	<Callout intent="primary" title="How it works">
-		Pick the printer, nozzle and filament, then slice a benchmark. It is a normal job: send it,
-		print it, and on its model page mark the best section (the temperature, flow or K that looked
-		best). The result shows up here. Benchmark models are kept in the catalog's
-		<a href="/models">Calibration</a> folder.
+		Each benchmark is a model in the catalog's Calibration folder. Open it in the slicer, set the
+		sweep and slice; send and print it like any job, then on its model page mark the best section
+		(the temperature, flow or K that looked best). The result shows up here for that printer, nozzle
+		and filament.
 	</Callout>
 	{#if error}<p class="err" role="alert">{error}</p>{/if}
 
@@ -167,19 +127,10 @@
 				<p>{b.summary}</p>
 				{#if b.note}<Callout intent="warning">{b.note}</Callout>{/if}
 				{#if b.params.length}
-					<div class="params">
-						{#each b.params as prm (prm.key)}
-							<NumberInput
-								label={`${prm.label} (${prm.unit})`}
-								min={prm.min}
-								max={prm.max}
-								step={prm.step}
-								value={values[b.key]?.[prm.key] ?? null}
-								onchange={(v) => (values[b.key] = { ...values[b.key], [prm.key]: v })}
-							/>
-						{/each}
-					</div>
-					<p class="muted">{count(b) ?? '–'} sections</p>
+					<p class="muted">
+						Default sweep {b.defaults.start}–{b.defaults.end}
+						{b.unit} in steps of {b.defaults.step}; change it in the slicer.
+					</p>
 				{/if}
 				<details>
 					<summary>How to read it</summary>
@@ -188,11 +139,14 @@
 				<div class="actions">
 					<Button
 						intent="primary"
-						disabled={busy !== null || !printer}
-						onclick={() => run(b)}
+						disabled={!b.model_id}
+						href={`/models/${b.model_id}/slice`}
 						data-testid={`run-${b.key}`}
 					>
-						{busy === b.key ? 'Starting…' : 'Slice'}
+						Open in the slicer
+					</Button>
+					<Button variant="minimal" disabled={!b.model_id} href={`/models/${b.model_id}`}>
+						Model
 					</Button>
 				</div>
 			</Card>
@@ -212,15 +166,6 @@
 		grid-template-columns: repeat(auto-fill, minmax(20rem, 1fr));
 		gap: 1rem;
 		margin-top: 1rem;
-	}
-	.params {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 0.5rem;
-	}
-	.params > :global(*) {
-		flex: 1 1 9rem;
-		min-width: 0;
 	}
 	.actions {
 		margin-top: 0.75rem;

@@ -55,6 +55,8 @@ def create_app(settings: Settings | None = None, engine: EngineAdapter | None = 
         app.state.printers = {p["id"]: p for p in yaml.safe_load(s.printers_file.read_text())["printers"]}
         if n := catalog.backfill(app.state.db, s.data_dir):  # jobs from before the catalog
             log.info("catalogued the models of %d earlier jobs", n)
+        if s.seed_benchmarks and (n := calibration.seed(app.state.db, s.data_dir, app.state.printers)):
+            log.info("added %d calibration benchmark models to the catalog", n)
         app.state.profiles = ProfileStore(s.profiles_dir, s.profiles_override_dir)
         app.state.editor = ProfileEditor(s.profiles_dir, s.profiles_override_dir or s.data_dir / "profiles")
         eng = engine or OrcaAdapter(s.orca_bin, s.orca_xvfb)
