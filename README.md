@@ -14,9 +14,8 @@ to their OctoPrint servers (upload and select, never auto-start).
 flowchart LR
   user([Browser / MCP client])
   subgraph enz["enzarb environment uckslice (namespace env-uckslice, gVisor, PSA restricted)"]
-    exp["Exposure slice<br/>https://slice.ruck.io (Let's Encrypt)"]
-    front["uckslice-front (nginx)<br/>/ to web, /api /auth /mcp to api"]
-    web["uckslice-web<br/>SvelteKit 3 + truss-ui<br/>plate view, G-code preview,<br/>profile editor, job queue"]
+    exp["Exposure slice<br/>https://slice.ruck.io (Let's Encrypt)<br/>path routes: /api /auth /mcp /authorize /token<br/>/revoke /register /.well-known/oauth-* to api"]
+    web["uckslice-web (distroless Node LTS)<br/>SvelteKit 3 + truss-ui<br/>plate view, G-code preview,<br/>profile editor, job queue"]
     api["uckslice-api (FastAPI)<br/>job queue, profile compose,<br/>encrypted OctoPrint keys"]
     orca["OrcaSlicer CLI (PR 8181)<br/>staggered_perimeters = brick layers"]
     data[("/data PVC<br/>jobs, G-code,<br/>profile overrides")]
@@ -31,10 +30,10 @@ flowchart LR
   ender["Ender 5"]
   snap["Snapmaker A350"]
 
-  user --> exp --> front
+  user --> exp
   user -.->|"printer links (public_url)"| rprox
-  front --> web
-  front -->|"/api, /auth, /mcp"| api
+  exp -->|"/ (default)"| web
+  exp -->|"api paths"| api
   api --> orca
   api --- data
   api --- pg
@@ -63,15 +62,14 @@ The UI nav links to both OctoPrint instances.
 | `profiles/` | Layered printer, nozzle and filament profiles; `compose.py`, `validate.py` |
 | `engine/orca/` | Multi-stage Dockerfile that builds OrcaSlicer with brick layers; test slice script |
 | `deploy/k8s/` | Kustomize manifests for enzarb (base, `db-external` and `db-statefulset` overlays), pgop and Exposure |
-| `front/` | nginx front image (nginx-unprivileged mainline plus Alpine security updates) |
 | `deploy/pi/` | Copy of the Pi compose file (rprox and OctoPrint only; source of truth is `/home/ruckc/compose.yaml`) |
 | `.github/workflows/` | `orca-engine` (rebuilt only when the Orca pin changes) and `app-images` |
 
 ## Images
 
 The Orca engine `ghcr.io/ruckc/uckslice-orca` is built by GitHub Actions (`orca-engine.yml`, amd64 and arm64, public).
-The app images `enzarb.io/uckslice-api` (on top of the engine image), `enzarb.io/uckslice-web` and
-`enzarb.io/uckslice-front` are built by `app-images.yml` on the enzarb runner, tagged with the commit sha.
+The app images `enzarb.io/uckslice-api` (on top of the engine image) and `enzarb.io/uckslice-web` (distroless
+Node.js LTS) are built by `app-images.yml` on the enzarb runner, tagged with the commit sha.
 
 ## Deploy (enzarb)
 

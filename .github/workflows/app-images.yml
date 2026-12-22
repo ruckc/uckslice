@@ -1,13 +1,16 @@
+          # always the current Node.js LTS: the major of node:lts picks the build and distroless runtime images
+          NODE_MAJOR=$(docker run --rm --pull always node:lts-alpine node -p 'process.versions.node.split(".")[0]')
+          echo "Node.js LTS major: $NODE_MAJOR"
 name: app-images
 # Builds on the enzarb runner (amd64 only) and pushes to the enzarb registry. No login step: a docker push from an
 # enzarb runner to enzarb.io is already authenticated. The base image (Orca engine) still comes from public ghcr.io.
 # Image names have no org/user path: the registry attributes them to the repository owner.
-# --pull and UPGRADE_EPOCH (the UTC date) make each day's first build pick up new base images and rerun the OS package
-# upgrade layer instead of reusing a cached one, so security fixes land on the next push or manual run.
+# --pull picks up new base images (web: distroless Node LTS, rebuilt by Google with Debian fixes); for the api,
+# UPGRADE_EPOCH (the UTC date) also reruns the apt upgrade layer daily instead of reusing a cached one.
 on:
   push:
     branches: [main]
-    paths: ['api/**', 'web/**', 'front/**', 'profiles/**', '.github/workflows/app-images.yml']
+    paths: ['api/**', 'web/**', 'profiles/**', '.github/workflows/app-images.yml']
   workflow_dispatch:
 
 permissions:
@@ -32,18 +35,7 @@ jobs:
       - name: Build and push web
         run: |
           docker pull enzarb.io/uckslice-web:latest || true
-          docker build --pull --build-arg UPGRADE_EPOCH=$(date -u +%Y%m%d) --cache-from enzarb.io/uckslice-web:latest \
+          docker build --pull --build-arg NODE_MAJOR=$NODE_MAJOR --cache-from enzarb.io/uckslice-web:latest \
             -t enzarb.io/uckslice-web:${{ github.sha }} -t enzarb.io/uckslice-web:latest web
           docker push enzarb.io/uckslice-web:${{ github.sha }}
           docker push enzarb.io/uckslice-web:latest
-  front:
-    runs-on: enzarb
-    steps:
-      - uses: actions/checkout@v4
-      - name: Build and push front
-        run: |
-          docker pull enzarb.io/uckslice-front:latest || true
-          docker build --pull --build-arg UPGRADE_EPOCH=$(date -u +%Y%m%d) --cache-from enzarb.io/uckslice-front:latest \
-            -t enzarb.io/uckslice-front:${{ github.sha }} -t enzarb.io/uckslice-front:latest front
-          docker push enzarb.io/uckslice-front:${{ github.sha }}
-          docker push enzarb.io/uckslice-front:latest

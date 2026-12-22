@@ -1,9 +1,8 @@
 flowchart LR
   user([Browser / MCP client])
   subgraph enz["enzarb environment uckslice (namespace env-uckslice, gVisor, PSA restricted)"]
-    exp["Exposure slice<br/>https://slice.ruck.io (Let's Encrypt)"]
-    front["uckslice-front (nginx)<br/>/ to web, /api /auth /mcp to api"]
-    web["uckslice-web<br/>SvelteKit 3 + truss-ui<br/>plate view, G-code preview,<br/>profile editor, job queue"]
+    exp["Exposure slice<br/>https://slice.ruck.io (Let's Encrypt)<br/>path routes: /api /auth /mcp /authorize /token<br/>/revoke /register /.well-known/oauth-* to api"]
+    web["uckslice-web (distroless Node LTS)<br/>SvelteKit 3 + truss-ui<br/>plate view, G-code preview,<br/>profile editor, job queue"]
     api["uckslice-api (FastAPI)<br/>job queue, profile compose,<br/>encrypted OctoPrint keys"]
     orca["OrcaSlicer CLI (PR 8181)<br/>staggered_perimeters = brick layers"]
     data[("/data PVC<br/>jobs, G-code,<br/>profile overrides")]
@@ -18,10 +17,10 @@ flowchart LR
   ender["Ender 5"]
   snap["Snapmaker A350"]
 
-  user --> exp --> front
+  user --> exp
   user -.->|"printer links (public_url)"| rprox
-  front --> web
-  front -->|"/api, /auth, /mcp"| api
+  exp -->|"/ (default)"| web
+  exp -->|"api paths"| api
   api --> orca
   api --- data
   api --- pg

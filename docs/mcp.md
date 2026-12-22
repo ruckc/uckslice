@@ -1,6 +1,6 @@
 # MCP server
 
-The api exposes an MCP server (Streamable HTTP) at `/mcp` (nginx routes `/mcp` to the api; rprox routes `/` to nginx).
+The api exposes an MCP server (Streamable HTTP) at `/mcp` (the enzarb Exposure routes `/mcp` to the api).
 It uses the same job, profile and OctoPrint code paths as the REST API. Implemented in `api/uckslice/mcp/`.
 Requires `mcp>=2,<3` (the v2 SDK: `MCPServer`, formerly FastMCP). DNS-rebinding host checks are disabled because the
 endpoint sits behind a proxy and requires a bearer token.

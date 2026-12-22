@@ -125,8 +125,9 @@ Clients that only support dynamic client registration are not supported; use a s
 
 ## Reverse proxy
 
-The nginx front (`deploy/k8s/base/nginx-default.conf`) forwards `Host`, `X-Forwarded-Host/Proto/For` and routes `/auth/`, `/authorize`, `/token`,
-`/register`, `/revoke`, `/.well-known/` and `/mcp` to the api. TLS terminates at the enzarb Exposure (Google requires an https
+There is no proxy of our own: the enzarb Exposure (`deploy/k8s/exposure.yaml`) routes `/api`, `/auth`, `/authorize`,
+`/token`, `/register`, `/revoke`, `/mcp`, `/.well-known/oauth-authorization-server` and
+`/.well-known/oauth-protected-resource` to the api and everything else to the web UI. TLS terminates at the enzarb Exposure (Google requires an https
 redirect URI). The api builds redirect URIs from `UCKSLICE_PUBLIC_URL`, never from request headers, and runs uvicorn with
 `--proxy-headers`. Set `UCKSLICE_PUBLIC_URL` and the providers in ConfigMap `uckslice-config`, and `UCKSLICE_SESSION_SECRET` and the
 provider credentials in Secret `uckslice-secrets` (the api refuses to start when they are missing).

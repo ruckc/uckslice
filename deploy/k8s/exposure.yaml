@@ -1,13 +1,26 @@
 # Publish last (docs/deploy-from-sandbox.md step 8): only after sign-in works and GET /api/printers without a login is 401.
-# Create it without hosts first; add the host once its CNAME points at the Exposure's <name>.enzarb.dev address
-# (slice.ruck.io -> s3l3fjvcwb.enzarb.dev in env-uckslice). TLS comes from Let's Encrypt (HTTP-01).
+# There is no nginx front: enzarb routes the api's paths to uckslice-api and everything else to uckslice-web.
+# Prefixes may not end in '/'. Do not route /.well-known as a whole: /.well-known/acme-challenge/ belongs to enzarb
+# (Let's Encrypt HTTP-01). Add hosts only once their CNAME points at <name>.enzarb.dev (s3l3fjvcwb.enzarb.dev here).
 apiVersion: enzarb.dev/v1alpha1
 kind: Exposure
 metadata:
   name: slice
   labels: {app.kubernetes.io/part-of: uckslice}
 spec:
-  service: uckslice-front
-  port: 8080
+  # Default: the SvelteKit UI. The api's paths go straight to the api (no nginx front).
+  service: uckslice-web
+  port: 3000
   visibility: public
   hosts: [slice.ruck.io]
+  routes:
+    - {pathPrefix: /api, service: uckslice-api, port: 8000}
+    - {pathPrefix: /auth, service: uckslice-api, port: 8000}
+    - {pathPrefix: /mcp, service: uckslice-api, port: 8000}
+    - {pathPrefix: /authorize, service: uckslice-api, port: 8000}
+    - {pathPrefix: /token, service: uckslice-api, port: 8000}
+    - {pathPrefix: /register, service: uckslice-api, port: 8000}
+    - {pathPrefix: /revoke, service: uckslice-api, port: 8000}
+    # only the api's own metadata: /.well-known/acme-challenge/ must stay with enzarb (Let's Encrypt HTTP-01)
+    - {pathPrefix: /.well-known/oauth-authorization-server, service: uckslice-api, port: 8000}
+    - {pathPrefix: /.well-known/oauth-protected-resource, service: uckslice-api, port: 8000}

@@ -1,6 +1,6 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
-# Base: api, web, front (nginx), Service, PVC. NOT deployable alone: pick a database overlay
+# Base: api, web, their Services, PVC (no proxy: the enzarb Exposure routes paths, deploy/k8s/exposure.yaml). NOT deployable alone: pick a database overlay
 # (overlays/db-external = pgop, the default; overlays/db-statefulset = in-namespace Postgres).
 # The target namespace is chosen by `kubectl apply -n <ns>` (no Namespace object here).
 labels:
@@ -11,7 +11,6 @@ resources:
   - pvc.yaml
   - api.yaml
   - web.yaml
-  - front.yaml
 configMapGenerator:
   - name: uckslice-config
     literals:
@@ -20,14 +19,9 @@ configMapGenerator:
   - name: uckslice-printers
     files:
       - printers.yaml
-  - name: uckslice-nginx
-    files:
-      - default.conf=nginx-default.conf
 # Pin these (tag or digest) at release time.
 images:
   - name: enzarb.io/uckslice-api
     newTag: latest
   - name: enzarb.io/uckslice-web
-    newTag: latest
-  - name: enzarb.io/uckslice-front
     newTag: latest

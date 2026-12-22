@@ -9,7 +9,7 @@ through the network connection below; if a test fails, stop and report the exact
 securityContext; do not change application code (report problems as GitHub issues on `ruckc/uckslice` if `gh` works).
 
 Images (pin in the kustomize `images:`, never `latest`):
-`enzarb.io/uckslice-api`, `enzarb.io/uckslice-web` and `enzarb.io/uckslice-front`, each at the same commit sha from the
+`enzarb.io/uckslice-api` and `enzarb.io/uckslice-web`, both at the same commit sha from the
 `app-images` workflow. The base manifests already carry the `imagePullPolicy: Always` and
 `imagePullSecrets: [{name: enzarb-registry}]` that enzarb's admission policy requires.
 
@@ -38,13 +38,13 @@ Images (pin in the kustomize `images:`, never `latest`):
 5. **Config.** ConfigMap `uckslice-config`: `UCKSLICE_PUBLIC_URL=https://slice.ruck.io`,
    `UCKSLICE_OIDC_PROVIDERS=google`. The Google callback is `https://slice.ruck.io/auth/google/callback`.
 6. **Apply.** `kubectl apply -k deploy/k8s/overlays/db-external` with the images pinned; wait for rollouts of
-   `uckslice-api`, `uckslice-web`, `uckslice-front`.
-7. **Internal checks** with `kubectl port-forward svc/uckslice-front 8080:8080`: `GET /api/health` returns
+   `uckslice-api` and `uckslice-web`.
+7. **Internal checks** from a throwaway curl pod against `http://uckslice-api:8000` (and `http://uckslice-web:3000/`): `GET /api/health` returns
    `{"status":"ok"}`; `GET /api/printers` without login is 401; `/.well-known/oauth-authorization-server` has
    `client_id_metadata_document_supported: true` and no `registration_endpoint`;
    `/.well-known/oauth-protected-resource` answers.
-8. **Publish last.** Create the Exposure (`enzarb.dev/v1alpha1`, kind `Exposure`, spec `service: uckslice-front`,
-   `port: 8080`, `visibility: public`) with NO hosts. Report the `<name>.enzarb.dev` address. The `slice.ruck.io` host
+8. **Publish last.** Apply `deploy/k8s/exposure.yaml` (default `uckslice-web:3000`, api path routes, public) with NO
+   hosts. Report the `<name>.enzarb.dev` address. The `slice.ruck.io` host
    is added later through enzarb; do not add it yourself.
 9. **Report** what passed, what failed with exact error text, the address, and what the owner must do: add redirect URI
    `https://slice.ruck.io/auth/google/callback` in the Google console; enter OctoPrint API keys in the uckslice UI after
