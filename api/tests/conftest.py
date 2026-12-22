@@ -140,6 +140,8 @@ class FakeUckprint:
         self.fail_submit: httpx.Response | None = None
         self.gate = None  # threading.Event: hold POST /jobs until set
         self.printer_override = None  # httpx.Response or exception for GET /printers/{id}
+        self.camera_down = False
+        self.stream_requests: list[httpx.Request] = []
 
     @staticmethod
     def problem(status, code, detail, blocked=None):
@@ -229,6 +231,32 @@ class FakeUckprint:
         router.post(f"{b}/jobs").mock(side_effect=self.submit)
         router.get(url__regex=rf"^{b}/jobs/(?P<jid>[^/]+)$").mock(side_effect=self.get_job)
         router.patch(url__regex=rf"^{b}/jobs/(?P<jid>[^/]+)$").mock(side_effect=self.patch_job)
+        router.get(f"{b}/cameras").mock(side_effect=self.cameras)
+        router.get(url__regex=rf"^{b}/cameras/(?P<cid>[^/]+)/snapshot$").mock(side_effect=self.snapshot)
+        router.get(url__regex=rf"^{b}/cameras/(?P<cid>[^/]+)/stream(\?.*)?$").mock(side_effect=self.stream)
+
+    CAMERAS = [{"id": "ender5-cam", "name": "Ender 5", "printer": "ender5", "available": True, "width": 1280,
+                "height": 720, "max_fps": 15.0, "rotation": 0, "flip_h": False, "flip_v": False}]
+    JPEG = b"\xff\xd8\xff\xe0fake-jpeg\xff\xd9"
+
+    def cameras(self, request):
+        return httpx.Response(200, json={"cameras": self.CAMERAS})
+
+    def snapshot(self, request, cid):
+        if cid != "ender5-cam":
+            return self.problem(404, "not_found", "unknown camera")
+        if self.camera_down:
+            return self.problem(503, "camera_unavailable", "no frame")
+        return httpx.Response(200, content=self.JPEG, headers={"content-type": "image/jpeg",
+                                                               "x-frame-time": "2026-12-22T12:00:00Z"})
+
+    def stream(self, request, cid):
+        if cid != "ender5-cam":
+            return self.problem(404, "not_found", "unknown camera")
+        self.stream_requests.append(request)
+        part = b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: %d\r\n\r\n%s\r\n" % (len(self.JPEG), self.JPEG)
+        return httpx.Response(200, content=part * 3,
+                              headers={"content-type": "multipart/x-mixed-replace; boundary=frame"})
 
 
 @pytest.fixture

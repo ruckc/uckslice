@@ -100,6 +100,14 @@ class Uckprint:
     def set_readiness(self, pid: str, body: dict, actor: str | None = None) -> dict:
         return self._json("PUT", f"/printers/{pid}/readiness", json=body, actor=actor)
 
+    # --- cameras -------------------------------------------------------------------------------
+    def cameras(self, timeout: float | None = None) -> list[dict]:
+        return (self._json("GET", "/cameras", timeout=timeout) or {}).get("cameras") or []
+
+    def snapshot(self, cid: str) -> httpx.Response:
+        """GET /cameras/{id}/snapshot: one JPEG (uckprint waits up to 5 s for a fresh frame)."""
+        return self._req("GET", f"/cameras/{cid}/snapshot", timeout=10)
+
     # --- jobs ---------------------------------------------------------------------------------
     def submit_job(self, path: Path, filename: str, job: dict, idempotency_key: str, actor: str | None = None,
                    timeout: float = 300) -> dict:

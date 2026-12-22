@@ -23,6 +23,8 @@ export type PrinterStatus =
 				layer: number | null;
 			};
 			queue: { paused?: boolean; length?: number; blocked_reason?: string | null };
+			/** cameras uckprint has on this printer; shown through /api/cameras/{id}/... */
+			camera_ids: string[];
 	  };
 export type Readiness = {
 	printer_id: string;

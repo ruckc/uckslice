@@ -146,7 +146,8 @@ def test_logout_needs_csrf_header(anon, idp):
 
 # ---- gate / CSRF -----------------------------------------------------------------------------------------------
 def test_unauthenticated_api_is_401_and_public_paths_open(anon):
-    for p in ("/api/printers", "/api/jobs", "/api/tokens", "/api/push/events", "/openapi.json", "/docs"):
+    for p in ("/api/printers", "/api/jobs", "/api/tokens", "/api/push/events", "/openapi.json", "/docs",
+              "/api/cameras", "/api/cameras/ender5-cam/snapshot", "/api/cameras/ender5-cam/stream"):
         assert anon.get(p).status_code == 401, p
     r = anon.get("/api/printers", headers={"Accept": "text/html"}, follow_redirects=False)
     assert r.status_code == 302 and r.headers["location"].startswith("/auth/login?next=")

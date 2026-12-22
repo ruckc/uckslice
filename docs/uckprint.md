@@ -46,3 +46,18 @@ UCKSLICE_TEST_UCKPRINT_URL=http://localhost:8080/api/v1 UCKSLICE_TEST_UCKPRINT_T
 ```
 
 Never point the live test at real printers: it prints.
+
+## Cameras
+
+uckprint's cameras (API v1 `/cameras`, scope `camera:read`) are relayed by the api, so they stay behind uckslice's login
+and the uckprint token never reaches the browser (`api/uckslice/camera.py`):
+
+| Path | |
+|---|---|
+| `GET /api/cameras` | uckprint's camera list (id, printer, size, max fps) |
+| `GET /api/cameras/{id}/snapshot` | one JPEG (`Cache-Control: no-store`, `X-Frame-Time`); 503 when the camera has no frame |
+| `GET /api/cameras/{id}/stream?fps=N` | uckprint's MJPEG stream passed through unbuffered; `fps` is clamped to 0.2..2 (about 600 KB/s at 1280x720 and 2 fps) |
+
+Each printer card on the Printers page shows its cameras (`camera_ids` from the printer status) as a snapshot refreshed
+every 3 s while the tab is visible, with a **Live** toggle for the stream. uckprint starts pulling a camera only while
+someone watches, so the first frame after a quiet period takes about a second.

@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { Badge, Button, Card, Checkbox, ProgressBar, Select, toasts } from '@ruckc/truss-ui';
 	import { onMount } from 'svelte';
+	import CameraView from './CameraView.svelte';
 	import {
 		operatorApi,
 		poll,
@@ -103,6 +104,14 @@
 			</Badge>
 		</div>
 	{/snippet}
+
+	{#if status?.available && status.camera_ids?.length}
+		<section aria-label="Camera">
+			{#each status.camera_ids as cid (cid)}
+				<CameraView id={cid} label={printer.name} />
+			{/each}
+		</section>
+	{/if}
 
 	<section aria-label="Live status">
 		{#if status === null}
