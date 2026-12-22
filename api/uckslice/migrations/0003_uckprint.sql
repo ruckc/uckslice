@@ -1,4 +1,4 @@
--- uckprint replaces OctoPrint (#35): printers, queue, readiness and the print-state stream now live in uckprint.
+-- uckprint replaces OctoPrint: printers, queue, readiness and the print-state stream now live in uckprint.
 --   jobs.uckprint_job_id: the uckprint job a send created (held there until start_print releases it)
 --   jobs.send_key:        random per send, part of the Idempotency-Key (uckslice-job-<id>-<send_key>): a retry after a
 --                         restart reuses the same uckprint job, a deliberate resend makes a new one, and ids reused

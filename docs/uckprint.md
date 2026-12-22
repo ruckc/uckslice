@@ -2,7 +2,7 @@
 
 uckslice drives the printers only through [uckprint](https://github.com/ruckc/uckprint), the print server on the Pi
 that owns both serial ports, the per-printer queues, readiness and the cameras. There is no OctoPrint path left in
-uckslice (#35): a printer that uckprint has **released** to OctoPrint shows as `released` and uckslice can't print on
+uckslice: a printer that uckprint has **released** to OctoPrint shows as `released` and uckslice can't print on
 it until uckprint claims it back.
 
 | Setting | Where | Value |

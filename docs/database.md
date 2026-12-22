@@ -30,7 +30,7 @@ tables, plus the OctoPrint-era printer_cfg, printer_readiness and watcher_state 
 ## Send status (0002)
 
 `jobs.send_status` (`NULL | queued | sending | sent | failed`), `send_error`, `sent_at` and `send_printer` track the
-background send to uckprint (#29, #35). `sent` stays true once a send succeeded. A separate worker thread
+background send to uckprint (#29). `sent` stays true once a send succeeded. A separate worker thread
 (`send_queue.SendQueue`) does the upload so a slow upload never blocks slicing; on startup rows left in
 `queued`/`sending` are requeued. `POST /api/jobs/{id}/send|resend` return 202 immediately; re-sending while
 `queued`/`sending` returns 409.

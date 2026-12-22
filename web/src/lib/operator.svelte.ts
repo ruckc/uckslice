@@ -1,4 +1,4 @@
-/** Operator-side API (printer status and readiness from uckprint, operator requests, #25, #35) plus a shared
+/** Operator-side API (printer status and readiness from uckprint, operator requests, #25) plus a shared
  * open-request counter. */
 
 export type PrinterInfo = {

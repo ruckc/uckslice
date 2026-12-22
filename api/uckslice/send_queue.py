@@ -1,4 +1,4 @@
-"""Background sends to uckprint (#29, #35): one worker thread, separate from the slicing queue so a slow upload
+"""Background sends to uckprint (#29): one worker thread, separate from the slicing queue so a slow upload
 never blocks slicing (and vice versa). Status lives in jobs.send_status.
 
 A send creates a HELD uckprint job (`hold=true`): it is uploaded and queued but never starts by itself. Starting is
