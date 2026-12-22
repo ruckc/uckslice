@@ -1,6 +1,6 @@
 # Database (PostgreSQL)
 
-The API stores printer config and jobs in PostgreSQL 17 via psycopg 3 and a connection pool.
+The API stores printer config and jobs in PostgreSQL 19 via psycopg 3 and a connection pool.
 Config: `UCKSLICE_DATABASE_URL=postgresql://uckslice:PASSWORD@postgres:5432/uckslice`. The URL is used as-is
 (any host, `?sslmode=...`, etc.), so it can point at the compose service or a managed/operator-run Postgres. The app needs only
 a plain, non-superuser role that owns its database; migrations use no extensions.
@@ -39,7 +39,7 @@ background upload to OctoPrint (#29). `sent` stays true once an upload succeeded
 
 `pytest` needs a real Postgres. Set `UCKSLICE_TEST_DATABASE_URL` (admin URL, e.g.
 `postgresql://postgres:test@localhost:5432/postgres`) or leave it unset and the fixture starts a throwaway
-`postgres:17-alpine` via the docker CLI on a random local port. Each test gets a fresh database. CI uses a service container
+`postgres:19-alpine` via the docker CLI on a random local port. Each test gets a fresh database. CI uses a service container
 (`.github/workflows/api-tests.yml`).
 
 ## Deploy and backups

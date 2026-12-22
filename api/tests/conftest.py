@@ -28,14 +28,14 @@ def fake_orca(tmp_path):
 
 @pytest.fixture(scope="session")
 def pg_admin_url():
-    """Admin URL of a real Postgres: UCKSLICE_TEST_DATABASE_URL, else a throwaway postgres:17-alpine container."""
+    """Admin URL of a real Postgres: UCKSLICE_TEST_DATABASE_URL, else a throwaway postgres:19-alpine container."""
     url = os.environ.get("UCKSLICE_TEST_DATABASE_URL")
     if url:
         yield url
         return
     name = f"uckslice-test-pg-{uuid.uuid4().hex[:8]}"
     subprocess.run(["docker", "run", "-d", "--rm", "--name", name, "-e", "POSTGRES_PASSWORD=test",
-                    "-p", "127.0.0.1::5432", "postgres:17-alpine"], check=True, capture_output=True)
+                    "-p", "127.0.0.1::5432", "postgres:19-alpine"], check=True, capture_output=True)
     try:
         out = subprocess.run(["docker", "port", name, "5432/tcp"], check=True, capture_output=True, text=True).stdout
         port = out.split()[0].rsplit(":", 1)[1]

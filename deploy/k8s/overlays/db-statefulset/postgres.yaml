@@ -1,4 +1,4 @@
-# postgres:17-alpine has a passwd entry only for uid/gid 70 (initdb needs one), so this pod runs as 70, not 10001.
+# postgres:19-alpine has a passwd entry only for uid/gid 70 (initdb needs one), so this pod runs as 70, not 10001.
 # Still non-root, no escalation, all caps dropped, read-only root (writable: /tmp, /var/run/postgresql, the data PVC).
 apiVersion: apps/v1
 kind: StatefulSet
@@ -25,7 +25,7 @@ spec:
       terminationGracePeriodSeconds: 60
       containers:
         - name: postgres
-          image: postgres:17-alpine
+          image: postgres:19-alpine
           ports:
             - {name: pg, containerPort: 5432}
           env:
