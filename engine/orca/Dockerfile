@@ -59,13 +59,14 @@ RUN --mount=type=cache,id=orca-dl-${TARGETARCH},target=/src/deps/DL_CACHE \
  && rm -rf deps/build/dep_*
 
 # ---------------------------------------------------------------- orca-src
+# Fetch the pinned commit itself: ORCA_REF may have moved past it (a shallow fetch of the branch would miss it).
 FROM base AS orca-src
 ARG ORCA_REPO
 ARG ORCA_REF
 ARG ORCA_SHA
 WORKDIR /src
 RUN git init -q . && git remote add origin "${ORCA_REPO}" \
- && git fetch -q --depth 1 origin "${ORCA_REF}" \
+ && (git fetch -q --depth 1 origin "${ORCA_SHA}" || git fetch -q origin "${ORCA_REF}") \
  && git checkout -q --detach "${ORCA_SHA}" && test "$(git rev-parse HEAD)" = "${ORCA_SHA}" \
  && rm -rf .git
 
