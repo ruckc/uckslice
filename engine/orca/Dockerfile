@@ -9,7 +9,8 @@
 #   deps       wxWidgets/boost/OCCT/... (hours on a Pi)     [base, deps-src, DEPS_JOBS]
 #   orca-src   fetch of the pinned Orca commit              [ORCA_REPO, ORCA_REF, ORCA_SHA]
 #   orca-build compile orca-slicer (ccache cache mount)     [deps, orca-src]
-#   runtime    slim image: runtime libs + xvfb + binary     [orca-build]
+#   stubs      stand-ins for WebKitGTK/GStreamer (gen-stubs.sh) [orca-build]
+#   runtime    slim image: runtime libs + xvfb + binary     [orca-build, stubs]
 #
 # Bumping ORCA_SHA rebuilds only orca-src/orca-build/runtime; deps stay cached as long
 # as DEPS_SHA is unchanged (bump DEPS_SHA only when upstream's deps/ changes).
@@ -90,22 +91,33 @@ RUN --mount=type=cache,id=orca-ccache-${TARGETARCH},target=/ccache \
  && mkdir -p /out/bin && cp build/src/Release/orca-slicer /out/bin/ \
  && cp -rL resources /out/resources && strip /out/bin/orca-slicer
 
+# ---------------------------------------------------------------- stubs
+# orca-slicer links WebKitGTK (the desktop app's web panels) and GStreamer (its camera view); the slicer CLI never
+# calls them. Stand-ins with the same SONAMEs and exactly the imported symbols (each function aborts loudly) let the
+# runtime image drop both, with their CVEs. Checked: identical G-code with the real libraries and the stand-ins.
+FROM base AS stubs
+COPY --from=orca-build /out/bin/orca-slicer /tmp/orca-slicer
+COPY gen-stubs.sh /usr/local/bin/
+RUN gen-stubs.sh /tmp/orca-slicer /out/stubs \
+      libwebkit2gtk-4.1.so.0 libjavascriptcoregtk-4.1.so.0 libgstreamer-1.0.so.0 libgstbase-1.0.so.0 libgstvideo-1.0.so.0
+
 # ---------------------------------------------------------------- runtime
 FROM ${UBUNTU} AS runtime
 ARG DEBIAN_FRONTEND=noninteractive
 ARG ORCA_SHA
 LABEL org.opencontainers.image.title="uckslice-orca" orca.sha="${ORCA_SHA}" orca.pr="8181"
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      libgtk-3-0t64 libwebkit2gtk-4.1-0 libglew2.2 libcurl4t64 libsecret-1-0 libdbus-1-3 libspnav0 \
+      libgtk-3-0t64 libglew2.2 libcurl4t64 libsecret-1-0 libdbus-1-3 libspnav0 \
       libgl1 libegl1 libglu1-mesa libgl1-mesa-dri libmspack0t64 \
-      libgstreamer1.0-0 libgstreamer-plugins-base1.0-0 \
-      xvfb xauth ca-certificates libcap2-bin \
-    # enzarb's CI builder cannot register layers carrying file capabilities (security.capability xattr),
-    # e.g. gst-ptp-helper; strip them in the same layer. Nothing here needs file capabilities.
-    && (getcap -r /usr /bin /sbin 2>/dev/null | cut -d' ' -f1 | xargs -r -n1 setcap -r) \
-    && apt-get purge -y libcap2-bin && apt-get autoremove -y \
-    && rm -rf /var/lib/apt/lists/*
+      xvfb xauth ca-certificates \
+    && rm -rf /var/lib/apt/lists/* \
+    && ! dpkg -l | grep -iE '^ii +(libwebkit|libjavascriptcore|libgstreamer|gstreamer)'
 COPY --from=orca-build /out /opt/orca
+COPY --from=stubs /out/stubs /opt/orca/stubs
+# the stand-ins resolve every symbol (BIND_NOW binary), and nothing else is missing
+RUN echo /opt/orca/stubs > /etc/ld.so.conf.d/orca-stubs.conf && ldconfig \
+    && ldd -r /opt/orca/bin/orca-slicer > /tmp/ldd.txt 2>&1 && ! grep -E 'not found|undefined symbol' /tmp/ldd.txt \
+    && rm /tmp/ldd.txt
 ENV ORCA=/opt/orca/bin/orca-slicer LIBGL_ALWAYS_SOFTWARE=1
 WORKDIR /work
 ENTRYPOINT ["xvfb-run","-a","/opt/orca/bin/orca-slicer"]

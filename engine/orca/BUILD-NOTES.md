@@ -47,3 +47,12 @@ Only one process file is accepted in `--load-settings`; the brick toggle is inje
 
 ## Measurements (amd64, 16 cores, WSL2, -j12/14)
 Deps stage ~7 min cold; Orca compile ~7.5 min with deps cached (cold ccache). Image 1.24 GB.
+
+## WebKitGTK and GStreamer stand-ins
+orca-slicer links WebKitGTK (web panels) and GStreamer (camera view) because the GUI is built in (see 3. above); the
+slicer CLI never calls them. The `stubs` stage (`gen-stubs.sh`) builds stand-in libraries with the same SONAMEs that
+export exactly the symbols orca-slicer imports (127 on amd64: 126 functions that print and abort, and
+`_gst_debug_min`, zero). The runtime image installs neither package. Checked on amd64: cube, temperature tower, first
+layer and #3DBenchy on the Ender 5 and A350 profiles give identical G-code (timestamp aside) with the real libraries
+and with the stand-ins; `ldd -r` resolves every symbol. If Orca ever calls one, the slice aborts with
+`uckslice: <symbol> called, but <lib> is a stand-in`.
