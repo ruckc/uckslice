@@ -1,10 +1,10 @@
 # Deploy uckslice from an enzarb sandbox
 
-Task for the Claude session in the `uckslice` sandbox. It wins over `docs/deploy-enzarb.md` where they differ
+Task for a Claude session in the existing `ruck.io` sandbox, with this repository added to it. It wins over `docs/deploy-enzarb.md` where they differ
 (that file has the background and the manifest details).
 
-The environment `uckslice` (namespace `env-uckslice`, 6 CPU / 8 GiB / 30 GiB) already exists and this sandbox may deploy
-to it. Rules: never print, log or commit secret values; never start a print; do not touch the Pi (192.168.23.78) except
+The environment is `uckslice` (namespace `env-uckslice`, 6 CPU / 8 GiB / 30 GiB). If it does not exist, create it from this
+sandbox with `environment_create` and `attach_this_sandbox`; do not touch the sandbox's other environments. Rules: never print, log or commit secret values; never start a print; do not touch the Pi (192.168.23.78) except
 through the network connection below; if a test fails, stop and report the exact error; do not weaken any
 securityContext; do not change application code (report problems as GitHub issues on `ruckc/uckslice` if `gh` works).
 
@@ -30,9 +30,9 @@ Images (pin in the kustomize `images:`, never `latest`):
    connection URL (`sslmode=require`) inside the sandbox.
 4. **Secret `uckslice-secrets`** in `env-uckslice`, built by you, never echoed: `UCKSLICE_SESSION_SECRET` (random, 64 hex
    chars), `UCKSLICE_SECRET_KEY` (a new Fernet key), `UCKSLICE_DATABASE_URL` (step 3), and
-   `UCKSLICE_OIDC_GOOGLE_CLIENT_ID`, `UCKSLICE_OIDC_GOOGLE_CLIENT_SECRET`, `UCKSLICE_OIDC_GOOGLE_ALLOWED_EMAILS`
-   copied from the sandbox secret variables of the same names. Use mode-600 files or environment variables and delete
-   them afterwards. A new `UCKSLICE_SECRET_KEY` means earlier OctoPrint API keys could not be decrypted (none exist yet).
+   `UCKSLICE_OIDC_GOOGLE_CLIENT_ID` and `UCKSLICE_OIDC_GOOGLE_CLIENT_SECRET` from `~/test.txt` in this sandbox, and
+   `UCKSLICE_OIDC_GOOGLE_ALLOWED_EMAILS` from the task prompt (never empty: that admits any Google account). Use mode-600
+   temporary files or environment variables and delete those afterwards; leave `~/test.txt` to the owner. A new `UCKSLICE_SECRET_KEY` means earlier OctoPrint API keys could not be decrypted (none exist yet).
 5. **Config.** ConfigMap `uckslice-config`: `UCKSLICE_PUBLIC_URL=https://slice.ruck.io`,
    `UCKSLICE_OIDC_PROVIDERS=google`. The Google callback is `https://slice.ruck.io/auth/google/callback`.
 6. **Apply.** `kubectl apply -k deploy/k8s/overlays/db-external` with the images pinned; wait for rollouts of
