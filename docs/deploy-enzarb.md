@@ -14,7 +14,7 @@ Manifests live in `deploy/k8s/` (kustomize). Nothing here has been applied to a 
 |---|---|
 | `api/Dockerfile` | Runs as UID/GID 10001, `HOME=/tmp`, XDG dirs under `/tmp`. Writes only `/data` and `/tmp`. |
 | `web/Dockerfile` | `USER 10001:10001`, writes nothing. |
-| front | `nginxinc/nginx-unprivileged` on **8080**, config from ConfigMap (`deploy/k8s/base/nginx-default.conf`). Same routes as the Pi nginx; `client_max_body_size 200m`, 15 min read/send timeouts, buffering off, HTTP/1.1, `X-Forwarded-Proto/Host`. |
+| front | `enzarb.io/uckslice-front` (`front/Dockerfile`: `nginxinc/nginx-unprivileged:mainline-alpine` plus `apk upgrade`, because the upstream tags lag Alpine's security fixes) on **8080**, config from ConfigMap (`deploy/k8s/base/nginx-default.conf`). Same routes as the Pi nginx; `client_max_body_size 200m`, 15 min read/send timeouts, buffering off, HTTP/1.1, `X-Forwarded-Proto/Host`. |
 | pods | `runAsNonRoot`, 10001, seccomp `RuntimeDefault`, no privilege escalation, `drop: [ALL]`, read-only root fs with emptyDir `/tmp`, no initContainers, no service-account token. |
 | `printers.yaml` | ConfigMap `uckslice-printers`, mounted at `/etc/uckslice/printers.yaml` (`UCKSLICE_PRINTERS_FILE`). OctoPrint URLs are `http://192.168.23.78/ender5` and `/a350` (through rprox on the Pi). |
 
@@ -30,7 +30,7 @@ unchanged.
 * An Orca slice of `engine/orca/test-cube-20mm.stl` through the API (job reached `done`) works under those restrictions,
   and also under `--runtime=runsc` (gVisor) with the same restrictions. Orca needs no display for `--slice` (the
   `xvfb` in the image is unused: `ORCA_XVFB=0`), writes no config under `$HOME`, and uses `/tmp` for scratch files.
-* `postgres:17-alpine` runs under the same restrictions as uid/gid 70 (it needs a passwd entry for initdb; 10001 has none
+* `postgres:19-alpine` runs under the same restrictions as uid/gid 70 (it needs a passwd entry for initdb; 10001 has none
   in that image) with `PGDATA` in a subdirectory of the volume and emptyDirs for `/tmp` and `/var/run/postgresql`.
 * NOT verified: the nginx front (no registry access from the build machine to pull `nginx-unprivileged`, so
   `nginx -t` and the proxy behaviour were not exercised), and the api against Postgres (the database layer is being
@@ -38,10 +38,11 @@ unchanged.
 
 ## Choose the database
 
-`overlays/db-external` is the **default**: Postgres is an enzarb **pgop** operator instance. Create the database and role
-in pgop (via the enzarb UI), then put its connection URL in the Secret key `UCKSLICE_DATABASE_URL`
+`overlays/db-external` is the **default**: Postgres is an enzarb **pgop** operator instance. Apply `deploy/k8s/pgop/uckslice-pg.yaml` (Cluster, Role and
+Database `uckslice`, PostgreSQL 19; do **not** set `postgresMajorVersion`, see the file), then put the URL from Secret
+`uckslice-uckslice-credentials` (key `uri`, with `sslmode=require`) in the Secret key `UCKSLICE_DATABASE_URL`
 (`postgresql://uckslice:<pw>@<pgop-host>:5432/uckslice?sslmode=require`). The URL stays configurable per environment, no
-manifest change needed. `overlays/db-statefulset` is the alternative: a `postgres:17-alpine` StatefulSet
+manifest change needed. `overlays/db-statefulset` is the alternative: a `postgres:19-alpine` StatefulSet
 (`uckslice-db`, 10 Gi PVC) with the password from `UCKSLICE_PG_PASSWORD`; the overlay composes the URL.
 
 ## Facts a fresh session needs
@@ -50,8 +51,8 @@ manifest change needed. `overlays/db-statefulset` is the alternative: a `postgre
 |---|---|
 | Repo / branch | `ruckc/uckslice`, deploy from `main` (not protected). The enzarb GitHub App must be installed on the repo (owner's step; a missing install shows as "blocked" under Settings > CI in enzarb). |
 | CI | `.github/workflows/app-images.yml`, `runs-on: enzarb` (amd64 only, fresh pod per job, 2 CPU / 4 GiB / 20 GiB by default; ask an admin to raise it if a build runs out). No login step: `docker push` to `enzarb.io` from an enzarb runner just works. The Orca engine image (`ghcr.io/ruckc/uckslice-orca`, public, built by `orca-engine.yml` on GitHub-hosted runners, amd64+arm64) stays on ghcr. |
-| Images | `enzarb.io/uckslice-api:<commit sha>` and `enzarb.io/uckslice-web:<commit sha>` (also `:latest`; deploy by sha or digest, not latest). Names have no org path; the registry attributes them to the repo owner. The front is `nginxinc/nginx-unprivileged:1.28-alpine`. |
-| Pull secret | None to create. The environment's "image source" gives pods a pull secret and `imagePullPolicy: Always`; do not add another pull secret to pods using `enzarb.io` images. |
+| Images | `enzarb.io/uckslice-api:<commit sha>` and `enzarb.io/uckslice-web:<commit sha>` (also `:latest`; deploy by sha or digest, not latest). Names have no org path; the registry attributes them to the repo owner. Also `enzarb.io/uckslice-front:<commit sha>` (`front/Dockerfile`). CI (`app-images.yml`) builds with `--pull` and `UPGRADE_EPOCH=<UTC date>` so each day's first build reruns the OS package upgrade. |
+| Pull secret | None to create, but the pod specs must name it: enzarb's admission policy `enzarb-env-registry-pulls` rejects any pod with `enzarb.io` images unless every such container has `imagePullPolicy: Always` and the pod has exactly `imagePullSecrets: [{name: enzarb-registry}]` (the environment's own secret; no other, also not on its ServiceAccount). enzarb does not fill these in before validation. The base manifests set both. |
 | Environment | name `uckslice` (namespace `env-uckslice`), gVisor, egress default deny, limits 6 CPU / 8 GiB memory / 30 GiB storage. Budget: api request 0.5 CPU / 2 GiB, limit 2 CPU / 4 GiB / 4 GiB ephemeral (measured: a 120 mm, 245k-triangle, 600-layer model peaked at 0.5 GiB; a 220 mm, 980k-triangle, 1100-layer model at 1.7 GiB and 9 s, 111 MiB of G-code; job files go to the `/data` PVC, `/tmp` stays near empty), web 0.5 CPU / 256 MiB / 256 MiB, front 0.5 CPU / 128 MiB / 128 MiB, PVC `/data` 10 GiB (`enzarb-lvm`), Postgres via pgop (or the 10 GiB StatefulSet overlay). The api uses strategy `Recreate`; web/front rolling updates need one extra pod each. |
 | Secrets (names only) | `uckslice-secrets`: `UCKSLICE_SESSION_SECRET` (>= 32 chars), `UCKSLICE_OIDC_GOOGLE_CLIENT_ID`, `UCKSLICE_OIDC_GOOGLE_CLIENT_SECRET`, `UCKSLICE_SECRET_KEY` (Fernet; reuse the Pi's so stored OctoPrint keys decrypt), `UCKSLICE_DATABASE_URL` (or `UCKSLICE_PG_PASSWORD` for the StatefulSet overlay), optional `UCKSLICE_VAPID_PRIVATE_KEY`, `UCKSLICE_OIDC_GOOGLE_ALLOWED_EMAILS` (set one: empty admits any Google account). Values come from the user, never from git or chat. |
 | Config | `UCKSLICE_PUBLIC_URL=https://slice.ruck.io`, `UCKSLICE_OIDC_PROVIDERS=google` (ConfigMap `uckslice-config`). Google redirect URI: `https://slice.ruck.io/auth/google/callback`. |
@@ -89,7 +90,7 @@ deploy: from that sandbox you deploy with `kubectl`.
    `registration_endpoint`; `/.well-known/oauth-protected-resource` answers.
 8. **Publish last.** Create Exposure `slice` (`enzarb.dev/v1alpha1`, `spec: {service: uckslice-front, port: 8080,
    visibility: public}`) with **no hosts first**. Only after the enzarb session confirms the DNS CNAME for
-   `slice.ruck.io` (DNS goes through the enzarb session and coordinator, not you), add `hosts: [slice.ruck.io]`.
+   `slice.ruck.io` (DNS goes through the enzarb session and coordinator, not you), add `hosts: [slice.ruck.io]`. The manifest is `deploy/k8s/exposure.yaml` (env-uckslice: `s3l3fjvcwb.enzarb.dev`).
 9. **Google OAuth.** Add redirect URI `https://slice.ruck.io/auth/google/callback` in the Google console (keep the old one until
    cutover is done). Log in, slice the 20 mm cube, set each printer's API key (`PUT /api/printers/{id}`), check
    `/api/printers/{id}/status` works, and connect an MCP client to `https://slice.ruck.io/mcp` (it identifies itself with a

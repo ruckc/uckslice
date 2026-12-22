@@ -9,8 +9,9 @@ through the network connection below; if a test fails, stop and report the exact
 securityContext; do not change application code (report problems as GitHub issues on `ruckc/uckslice` if `gh` works).
 
 Images (pin in the kustomize `images:`, never `latest`):
-`enzarb.io/uckslice-api:c9ee4416080f8e4f4100113a5cc4b4f7b4e678b5` and
-`enzarb.io/uckslice-web:c9ee4416080f8e4f4100113a5cc4b4f7b4e678b5`. The front is `nginxinc/nginx-unprivileged:1.28-alpine`.
+`enzarb.io/uckslice-api`, `enzarb.io/uckslice-web` and `enzarb.io/uckslice-front`, each at the same commit sha from the
+`app-images` workflow. The base manifests already carry the `imagePullPolicy: Always` and
+`imagePullSecrets: [{name: enzarb-registry}]` that enzarb's admission policy requires.
 
 ## Steps
 
@@ -26,8 +27,9 @@ Images (pin in the kustomize `images:`, never `latest`):
      `python3 profiles/compose.py --printer ender5 --nozzle 0.4 --filament pla --brick --out /tmp/p`, then run
      `/opt/orca/bin/orca-slicer --slice 0 --load-settings "/tmp/p/ender5_0.4_pla_brick.machine.json;/tmp/p/ender5_0.4_pla_brick.process.json" --load-filaments /tmp/p/ender5_0.4_pla_brick.filament.json --outputdir /tmp/out /path/test-cube-20mm.stl`.
    - Report the results before continuing.
-3. **Database.** Create a pgop Postgres database `uckslice` for the environment (pgop tools or CRD) and read its
-   connection URL (`sslmode=require`) inside the sandbox.
+3. **Database.** `kubectl apply -f deploy/k8s/pgop/uckslice-pg.yaml` (PostgreSQL 19; never set `postgresMajorVersion`)
+   and wait for the Cluster, Role and Database to be ready. Read the URL from Secret `uckslice-uckslice-credentials`
+   (key `uri`) inside the sandbox and change its `sslmode` to `require`.
 4. **Secret `uckslice-secrets`** in `env-uckslice`, built by you, never echoed: `UCKSLICE_SESSION_SECRET` (random, 64 hex
    chars), `UCKSLICE_SECRET_KEY` (a new Fernet key), `UCKSLICE_DATABASE_URL` (step 3), and
    `UCKSLICE_OIDC_GOOGLE_CLIENT_ID` and `UCKSLICE_OIDC_GOOGLE_CLIENT_SECRET` from `~/test.txt` in this sandbox, and

@@ -1,0 +1,38 @@
+# pgop Postgres for overlays/db-external (applied separately: kubectl -n <ns> apply -f deploy/k8s/pgop/).
+# No postgresMajorVersion: with it set to 17 and pgop's default postgres:18 image, pgop picks the PG<=17 data layout,
+# which adds a root volume-permissions init container that Pod Security "restricted" rejects (ruckc/pgop#117).
+# The app's URL comes from Secret uckslice-uckslice-credentials (key uri), with sslmode=require.
+apiVersion: pgop.ruck.io/v1alpha1
+kind: Cluster
+metadata:
+  name: uckslice-pg
+  labels: {app.kubernetes.io/part-of: uckslice}
+spec:
+  image: postgres:19-trixie
+  replicas: 1
+  initdb: {localeProvider: builtin, encoding: UTF8, locale: C.UTF-8}
+  storage: {size: 10Gi, storageClassName: enzarb-lvm, retainPolicy: Retain}
+  resources:
+    requests: {cpu: 250m, memory: 512Mi, ephemeral-storage: 256Mi}
+    limits: {cpu: "1", memory: 1Gi, ephemeral-storage: 1Gi}
+  tls: {requireTLS: true, minProtocolVersion: TLSv1.3}
+---
+apiVersion: pgop.ruck.io/v1alpha1
+kind: Role
+metadata:
+  name: uckslice
+  labels: {app.kubernetes.io/part-of: uckslice}
+spec:
+  clusterRef: {name: uckslice-pg}
+  roleName: uckslice
+  login: true
+---
+apiVersion: pgop.ruck.io/v1alpha1
+kind: Database
+metadata:
+  name: uckslice
+  labels: {app.kubernetes.io/part-of: uckslice}
+spec:
+  clusterRef: {name: uckslice-pg}
+  databaseName: uckslice
+  owner: uckslice

@@ -12,6 +12,7 @@ spec:
       labels: {app.kubernetes.io/name: uckslice-web}
     spec:
       automountServiceAccountToken: false
+      imagePullSecrets: [{name: enzarb-registry}]   # enzarb: exactly this environment's pull secret for enzarb.io images
       securityContext:
         runAsNonRoot: true
         runAsUser: 10001
@@ -20,6 +21,7 @@ spec:
       containers:
         - name: web
           image: enzarb.io/uckslice-web:latest
+          imagePullPolicy: Always    # enzarb admission policy: enzarb.io names are per environment
           ports:
             - {name: http, containerPort: 3000}
           env:

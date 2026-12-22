@@ -1,0 +1,13 @@
+# Publish last (docs/deploy-from-sandbox.md step 8): only after sign-in works and GET /api/printers without a login is 401.
+# Create it without hosts first; add the host once its CNAME points at the Exposure's <name>.enzarb.dev address
+# (slice.ruck.io -> s3l3fjvcwb.enzarb.dev in env-uckslice). TLS comes from Let's Encrypt (HTTP-01).
+apiVersion: enzarb.dev/v1alpha1
+kind: Exposure
+metadata:
+  name: slice
+  labels: {app.kubernetes.io/part-of: uckslice}
+spec:
+  service: uckslice-front
+  port: 8080
+  visibility: public
+  hosts: [slice.ruck.io]
