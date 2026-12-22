@@ -30,7 +30,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       extra-cmake-modules file gettext git libcurl4-openssl-dev libdbus-1-dev libglew-dev \
       libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libgtk-3-dev libmspack-dev \
       libsecret-1-dev libspnav-dev libssl-dev libtool libudev-dev libwebkit2gtk-4.1-dev \
-      m4 ninja-build pkg-config texinfo wget \
+      m4 nasm ninja-build pkg-config texinfo wget \
     && rm -rf /var/lib/apt/lists/*
 
 # ---------------------------------------------------------------- deps-src

@@ -36,7 +36,7 @@ Manual alternatives:
    So the GUI is built and run; the CLI `--slice` needs no X display (verified), but xvfb is kept in
    the runtime image as a fallback. `xvfb-run orca-slicer --help` hangs; the entrypoint is therefore
    best overridden to call `/opt/orca/bin/orca-slicer` directly for slicing.
-4. Build output was clipped by BuildKit's 2 MiB log limit; use `--progress=plain` + exit code.
+. FFmpeg (deps) needs `nasm` for its x86 assembly (configure fails without it on amd64); it is in the base apt list.
 
 ## CLI used (see slice-test.sh)
     orca-slicer --slice 0 --load-settings "<machine.json>;<process.json>" \
