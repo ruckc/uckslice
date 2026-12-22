@@ -437,7 +437,10 @@ class Benchy(Benchmark):
     _cache: dict[Path, list[Tri]] = {}
 
     def available(self) -> bool:
-        return BENCHY_STL.is_file()
+        try:
+            return BENCHY_STL.is_file() and os.access(BENCHY_STL, os.R_OK)
+        except OSError:  # an unreadable assets directory must not stop the app
+            return False
 
     def plan(self, p, printer, nozzle, filament):
         mesh = Benchy._cache.get(BENCHY_STL)

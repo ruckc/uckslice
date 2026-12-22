@@ -37,9 +37,11 @@ RUN pip install --no-cache-dir --no-deps .
 COPY profiles /profiles
 # #3DBenchy (CreativeTools, CC0 1.0, public domain): the official single-part STL, pinned by commit and checksum,
 # offered as a calibration model. Without the file the app just doesn't offer it.
-ADD --chmod=644 --checksum=sha256:6ab57f1c3f8e86bc3cbd302c6fa6270acf06277c6335454e922419c25d42e97e \
+ADD --checksum=sha256:6ab57f1c3f8e86bc3cbd302c6fa6270acf06277c6335454e922419c25d42e97e \
     https://raw.githubusercontent.com/CreativeTools/3DBenchy/b542785f9642ab39db8a778a0ccc934b3ebd829a/Single-part/3DBenchy.stl \
     /app/assets/3DBenchy.stl
+# ADD --chmod would also apply to the directory it creates (no x bit: the app user couldn't reach the file)
+RUN chmod 755 /app/assets && chmod 644 /app/assets/3DBenchy.stl
 ENV UCKSLICE_DATA_DIR=/data UCKSLICE_PROFILES_DIR=/profiles UCKSLICE_PRINTERS_FILE=/app/config/printers.yaml \
     ORCA_BIN=/opt/orca/bin/orca-slicer ORCA_XVFB=0
 VOLUME /data
