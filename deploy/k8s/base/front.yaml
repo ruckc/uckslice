@@ -12,6 +12,7 @@ spec:
       labels: {app.kubernetes.io/name: uckslice-front}
     spec:
       automountServiceAccountToken: false
+      imagePullSecrets: [{name: enzarb-registry}]   # enzarb: exactly this environment's pull secret for enzarb.io images
       securityContext:
         runAsNonRoot: true
         runAsUser: 10001
@@ -19,7 +20,8 @@ spec:
         seccompProfile: {type: RuntimeDefault}
       containers:
         - name: nginx
-          image: nginxinc/nginx-unprivileged:1.28-alpine
+          image: enzarb.io/uckslice-front:latest   # front/Dockerfile: nginx-unprivileged mainline + Alpine security updates
+          imagePullPolicy: Always    # enzarb admission policy: enzarb.io names are per environment
           ports:
             - {name: http, containerPort: 8080}
           readinessProbe:

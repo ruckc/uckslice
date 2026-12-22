@@ -5,15 +5,21 @@
 ARG ORCA_IMAGE=ghcr.io/ruckc/uckslice-orca:latest
 FROM ${ORCA_IMAGE}
 ARG DEBIAN_FRONTEND=noninteractive
+ARG UPGRADE_EPOCH=unset
 # The published engine image lacks GStreamer/WebKit (purging libcap2-bin there removed them), so install them here.
 # libgstreamer1.0-0 depends on libcap2-bin and sets file capabilities on gst-ptp-helper; enzarb's builder cannot pull
 # layers with file capabilities, so strip them in the same layer. Never purge libcap2-bin. The ldd check fails the build
 # if any library Orca needs is missing.
-RUN apt-get update && apt-get install -y --no-install-recommends python3 python3-venv ca-certificates \
+# apt-get upgrade takes Ubuntu security updates (UPGRADE_EPOCH, the UTC date from CI, reruns it daily despite the layer
+# cache). /opt/orca/resources/web holds the desktop GUI's HTML pages and bundled JS (swiper etc.); headless --slice never
+# loads it, so it is removed to drop those packages' CVEs.
+RUN echo "upgrade epoch ${UPGRADE_EPOCH}" && apt-get update && apt-get upgrade -y --no-install-recommends \
+    && apt-get install -y --no-install-recommends python3 python3-venv ca-certificates \
       libgstreamer1.0-0 libgstreamer-plugins-base1.0-0 libwebkit2gtk-4.1-0 libcap2-bin \
     && (getcap -r / 2>/dev/null | sed 's/ [^ ]*$//' | xargs -r -d '\n' -n1 setcap -r) \
     && test -z "$(getcap -r / 2>/dev/null)" \
     && ldd /opt/orca/bin/orca-slicer > /tmp/ldd.txt && ! grep 'not found' /tmp/ldd.txt && rm /tmp/ldd.txt \
+    && rm -rf /opt/orca/resources/web \
     && rm -rf /var/lib/apt/lists/* && python3 -m venv /opt/venv
 ENV PATH=/opt/venv/bin:$PATH
 WORKDIR /app

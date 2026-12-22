@@ -29,3 +29,5 @@ images:
     newTag: latest
   - name: enzarb.io/uckslice-web
     newTag: latest
+  - name: enzarb.io/uckslice-front
+    newTag: latest
