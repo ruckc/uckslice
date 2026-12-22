@@ -59,13 +59,18 @@ which value) and the G-code edit that was applied. `prints.pick` is the value of
 
 ## Benchmark models (0006)
 
-`models.benchmark` names the benchmark a catalog model is (the seeded models in the Calibration folder, and every model a
-run generated); the slicer then offers the sweep instead of custom settings.
+`models.benchmark` names the benchmark a catalog model is (one seeded model per benchmark in the Calibration folder; older
+runs' generated models too); the slicer then offers the sweep instead of custom settings. Such models can't be edited.
 
 ## Placed jobs (0007)
 
 `jobs.placed`: the model is already where it should print (the plate's arrangement, or a calibration run), so the
 slicer keeps its position and orientation instead of arranging it.
+
+## Locked folders (0008)
+
+`folders.locked`: a folder uckslice manages (Calibration): no rename, move, delete or subfolders, and no models moved
+or uploaded in or out by users.
 
 ## Tests
 

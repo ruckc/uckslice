@@ -266,3 +266,15 @@ def uckprint():
         fake.install(router)
         fake.router, fake.base = router, UCKPRINT
         yield fake
+
+
+@pytest.fixture(autouse=True)
+def benchy_stl(tmp_path_factory, monkeypatch):
+    """The image bakes in the pinned #3DBenchy STL; tests use a small closed stand-in (a 60 x 31 x 48 box, lifted
+    off z=0 to check that it is put down on the bed)."""
+    from uckslice import benchmarks as bm
+    p = tmp_path_factory.getbasetemp() / "3DBenchy.stl"
+    if not p.is_file():
+        p.write_bytes(bm.stl(bm.box(10, 20, 5, 70, 51, 53), "benchy stand-in"))
+    monkeypatch.setattr(bm, "BENCHY_STL", p)
+    return p

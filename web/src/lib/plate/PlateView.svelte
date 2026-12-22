@@ -3,12 +3,14 @@
 	import { PlateScene, identity, loadGeometry, type Bed, type Transform } from './scene';
 
 	/** `lockTilt`: only move and turn about Z (calibration benchmarks: their sections are by height, and scaling would
-	 * change what they measure). */
+	 * change what they measure); a new file keeps the turn and the position (the benchmark regenerated for new
+	 * parameters). `fixed`: a view only, at the bed's center with no controls (model previews, the first layer). */
 	let {
 		file,
 		bed,
-		lockTilt = false
-	}: { file: File | null; bed: Bed | null; lockTilt?: boolean } = $props();
+		lockTilt = false,
+		fixed = false
+	}: { file: File | null; bed: Bed | null; lockTilt?: boolean; fixed?: boolean } = $props();
 
 	let host: HTMLDivElement;
 	let plate: PlateScene | null = null;
@@ -77,7 +79,7 @@
 	/** Where the model sits: its footprint's center on the bed (mm) and its turn about Z (degrees). */
 	export function placement(): { x: number; y: number; rot_z: number } | null {
 		const b = plate?.bounds(t);
-		if (!b || !loaded) return null;
+		if (!b || !loaded || !plate) return null;
 		return { x: (b.min.x + b.max.x) / 2, y: (b.min.y + b.max.y) / 2, rot_z: t.rot.z };
 	}
 
@@ -115,11 +117,17 @@
 		loadGeometry(f)
 			.then((geo) => {
 				if (stale || !plate) return;
+				const keep = lockTilt && !fixed && loaded ? placement() : null;
 				plate.setGeometry(geo);
 				t = identity();
 				loaded = true;
+				if (keep) t.rot.z = keep.rot_z;
 				dropToBed();
 				center();
+				if (keep) {
+					t.pos.x += keep.x - plate.bed.x / 2;
+					t.pos.y += keep.y - plate.bed.y / 2;
+				}
 			})
 			.catch((e) => {
 				if (!stale) error = e instanceof Error ? e.message : String(e);
@@ -152,62 +160,66 @@
 				<p class="warn" role="alert">Model exceeds the build volume.</p>
 			{/if}
 
-			<fieldset>
-				<legend>Move (mm)</legend>
-				<div class="triple">
-					{#each axes as a (a)}
-						<NumberInput
-							label={a.toUpperCase()}
-							step={1}
-							value={Math.round(t.pos[a] * 100) / 100}
-							onchange={(v) => v !== null && (t.pos[a] = v)}
-						/>
-					{/each}
-				</div>
-				<div class="row">
-					<Button size="sm" variant="tonal" onclick={center}>Center</Button>
-					<Button size="sm" variant="tonal" onclick={dropToBed}>Drop to bed</Button>
-				</div>
-			</fieldset>
-
-			<fieldset>
-				<legend>{lockTilt ? 'Turn (deg)' : 'Rotate (deg)'}</legend>
-				<div class="triple">
-					{#each lockTilt ? (['z'] as const) : axes as a (a)}
-						<NumberInput
-							label={a.toUpperCase()}
-							step={15}
-							value={t.rot[a]}
-							onchange={(v) => v !== null && ((t.rot[a] = v), dropToBed(), center())}
-						/>
-					{/each}
-				</div>
-			</fieldset>
-
-			{#if lockTilt}
-				<div class="row">
-					<Button size="sm" variant="tonal" onclick={reset}>Reset</Button>
-				</div>
+			{#if fixed}
+				<!-- view only -->
 			{:else}
 				<fieldset>
-					<legend>Scale</legend>
-					<label class="chk"><input type="checkbox" bind:checked={uniform} /> Uniform</label>
+					<legend>Move (mm)</legend>
 					<div class="triple">
 						{#each axes as a (a)}
 							<NumberInput
 								label={a.toUpperCase()}
-								step={0.1}
-								min={0.01}
-								value={Math.round(t.scale[a] * 1000) / 1000}
-								onchange={(v) => setScale(a, v)}
+								step={1}
+								value={Math.round(t.pos[a] * 100) / 100}
+								onchange={(v) => v !== null && (t.pos[a] = v)}
 							/>
 						{/each}
 					</div>
 					<div class="row">
-						<Button size="sm" variant="tonal" onclick={fit}>Fit to bed</Button>
-						<Button size="sm" variant="tonal" onclick={reset}>Reset</Button>
+						<Button size="sm" variant="tonal" onclick={center}>Center</Button>
+						<Button size="sm" variant="tonal" onclick={dropToBed}>Drop to bed</Button>
 					</div>
 				</fieldset>
+
+				<fieldset>
+					<legend>{lockTilt ? 'Turn (deg)' : 'Rotate (deg)'}</legend>
+					<div class="triple">
+						{#each lockTilt ? (['z'] as const) : axes as a (a)}
+							<NumberInput
+								label={a.toUpperCase()}
+								step={15}
+								value={t.rot[a]}
+								onchange={(v) => v !== null && ((t.rot[a] = v), dropToBed(), center())}
+							/>
+						{/each}
+					</div>
+				</fieldset>
+
+				{#if lockTilt}
+					<div class="row">
+						<Button size="sm" variant="tonal" onclick={reset}>Reset</Button>
+					</div>
+				{:else}
+					<fieldset>
+						<legend>Scale</legend>
+						<label class="chk"><input type="checkbox" bind:checked={uniform} /> Uniform</label>
+						<div class="triple">
+							{#each axes as a (a)}
+								<NumberInput
+									label={a.toUpperCase()}
+									step={0.1}
+									min={0.01}
+									value={Math.round(t.scale[a] * 1000) / 1000}
+									onchange={(v) => setScale(a, v)}
+								/>
+							{/each}
+						</div>
+						<div class="row">
+							<Button size="sm" variant="tonal" onclick={fit}>Fit to bed</Button>
+							<Button size="sm" variant="tonal" onclick={reset}>Reset</Button>
+						</div>
+					</fieldset>
+				{/if}
 			{/if}
 		{/if}
 	</div>

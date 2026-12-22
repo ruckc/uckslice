@@ -21,6 +21,7 @@ schema: migration `0004_catalog.sql`.
   put it (`--arrange 0 --orient 0`). A file sliced as uploaded (API, MCP, the catalog file unchanged) is centered on
   the bed by Orca.
 - Jobs from before the catalog are catalogued once at startup (`catalog.backfill`).
+- The model page shows a 3D preview of the file on a printer's bed (pick the printer in the panel's title bar).
 - Accepted: `.stl .3mf .obj .step .stp .amf`, up to 200 MB.
 
 ## Folders and tags
@@ -29,6 +30,8 @@ schema: migration `0004_catalog.sql`.
   most one folder (or **Unfiled**). Browsing a folder includes its subfolders. Drag folders and models in the tree to move them;
   each folder row has a ⋮ menu (also on right-click): new subfolder, rename, move to top level and delete. Deleting a
   folder keeps what is in it: its models and subfolders move up to its parent (409 if a subfolder's name clashes there).
+- The **Calibration** folder is locked (`folders.locked`): uckslice owns it and its benchmark models, so they have no ⋮
+  menu or drag, can't be renamed, moved, re-tagged or deleted, and nothing can be uploaded or moved into it (403).
 - Tags are lowercase (letters, digits, space and `. + # / - _`, at most 40 characters); filter by several tags at once (a model must have all of them).
 
 ## G-code versions

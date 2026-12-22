@@ -78,6 +78,30 @@
 			.catch((e) => toasts.danger(e instanceof Error ? e.message : String(e)));
 	});
 
+	// benchmark models: show what the run would slice (the first layer follows the printer's bed; sweeps change size)
+	$effect(() => {
+		const key = model?.benchmark;
+		const b = bench;
+		if (!key || !b || !printer || nozzle === null || !filament) return;
+		const body = {
+			printer,
+			nozzle: String(nozzle),
+			filament: filament.toLowerCase(),
+			params: Object.fromEntries(
+				Object.entries($state.snapshot(params)).filter(([, v]) => v !== null)
+			) as Record<string, number>
+		};
+		const timer = setTimeout(() => {
+			benchmarksApi
+				.preview(key, body)
+				.then((f) => (file = f))
+				.catch(() => {
+					/* bad parameters: the run reports them; keep the last preview */
+				});
+		}, 300);
+		return () => clearTimeout(timer);
+	});
+
 	const printerOptions = $derived(printers.map((p) => ({ value: p.id, label: p.name })));
 	const nozzleOptions = [0.2, 0.4, 0.6, 0.8].map((n) => ({ value: n, label: `${n} mm` }));
 	const filamentOptions = ['PLA', 'PETG', 'ABS', 'ASA'].map((f) => ({ value: f, label: f }));
@@ -101,7 +125,7 @@
 		busy = true;
 		try {
 			if (model.benchmark) {
-				// the run generates the model for these parameters (same bytes as this one with the defaults)
+				// the run generates the mesh for these parameters and this printer (what the plate shows)
 				const p = Object.fromEntries(
 					Object.entries(params).filter(([, v]) => v !== null)
 				) as Record<string, number>;
@@ -110,7 +134,7 @@
 					nozzle: String(nozzle),
 					filament: filament.toLowerCase(),
 					params: p,
-					placement: plate?.placement() ?? undefined
+					placement: bench?.movable === false ? undefined : (plate?.placement() ?? undefined)
 				});
 				toasts.success(`Calibration run ${j.id} queued`);
 				await goto(`/jobs/${j.id}`);
@@ -239,7 +263,13 @@
 					<p class="note">Send queues the file on hold in uckprint; it never starts the print.</p>
 				{/if}
 			</form>
-			<PlateView bind:this={plate} {file} {bed} lockTilt={!!model?.benchmark} />
+			<PlateView
+				bind:this={plate}
+				{file}
+				{bed}
+				lockTilt={!!model?.benchmark}
+				fixed={bench?.movable === false}
+			/>
 		</div>
 	{/if}
 </Page>

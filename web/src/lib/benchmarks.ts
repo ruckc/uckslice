@@ -19,8 +19,10 @@ export type Benchmark = {
 	note: string | null;
 	params: BenchmarkParam[];
 	defaults: Record<string, number>;
-	/** the catalog model with the default parameters for this printer: open it in the slicer */
+	/** the benchmark's one catalog model: open it in the slicer */
 	model_id: number | null;
+	/** false: always at the bed's center, not turned (the first layer spans the bed) */
+	movable: boolean;
 };
 export type Section = { label: string; value: number | null; where: string };
 /** What a slice job records about its calibration run. */
@@ -69,6 +71,25 @@ export const benchmarksApi = {
 			placement?: { x: number; y: number; rot_z: number };
 		}
 	) => req<ApiJob>(`/benchmarks/${key}/jobs`, json('POST', body)),
+	/** The mesh a run with these parameters would slice for this printer (STL, centered on the origin). */
+	async preview(
+		key: string,
+		body: { printer: string; nozzle: string; filament: string; params: Record<string, number> }
+	): Promise<File> {
+		const res = await fetch(`/api/benchmarks/${key}/preview`, json('POST', body));
+		if (!res.ok) {
+			let detail = `${res.status} ${res.statusText}`;
+			try {
+				const b = await res.json();
+				if (typeof b?.detail === 'string') detail = b.detail;
+			} catch {
+				/* keep status text */
+			}
+			throw new Error(detail);
+		}
+		const name = /filename="([^"]+)"/.exec(res.headers.get('content-disposition') ?? '')?.[1];
+		return new File([await res.blob()], name ?? `${key}.stl`, { type: 'model/stl' });
+	},
 	results: () => req<CalibrationResult[]>('/benchmarks/results')
 };
 
@@ -83,5 +104,6 @@ export const BENCH_NAMES: Record<string, string> = {
 	pressure_advance: 'Pressure advance',
 	retraction: 'Retraction',
 	cube: '20 mm cube',
-	tolerance: 'Fit tolerance'
+	tolerance: 'Fit tolerance',
+	benchy: '#3DBenchy'
 };

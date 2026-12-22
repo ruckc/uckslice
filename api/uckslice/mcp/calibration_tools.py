@@ -18,7 +18,7 @@ def register(mcp, deps: Deps) -> None:
         st = deps.st
         if printer not in st.printers:
             raise ToolError(f"unknown printer {printer!r}; known: {sorted(st.printers)}")
-        return [b.info({**st.printers[printer], "id": printer}, nozzle, filament) for b in benchmarks.BENCHMARKS.values()]
+        return [b.info({**st.printers[printer], "id": printer}, nozzle, filament) for b in benchmarks.available()]
 
     @mcp.tool(title="Run benchmark",
               annotations=ann("Slice a calibration benchmark", destructive=False, idempotent=False))

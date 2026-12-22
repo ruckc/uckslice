@@ -11,6 +11,7 @@ sweep itself after slicing (`postprocess`): it inserts M104/M900 at section boun
 from __future__ import annotations
 
 import math
+import os
 import re
 import struct
 from dataclasses import dataclass, field
@@ -210,6 +211,7 @@ class Benchmark:
     summary = ""
     how_to_read = ""
     note = ""  # firmware requirements etc.
+    movable = True  # the plate may move it and turn it about Z
     params: list[Param] = []
 
     def defaults(self, printer: dict, nozzle: str, filament: str) -> dict:
@@ -218,10 +220,14 @@ class Benchmark:
     def plan(self, p: dict, printer: dict, nozzle: str, filament: str) -> Plan:
         raise NotImplementedError
 
+    def available(self) -> bool:
+        return True
+
     def info(self, printer: dict, nozzle: str, filament: str) -> dict:
         return {"key": self.key, "name": self.name, "unit": self.unit, "summary": self.summary,
                 "how_to_read": self.how_to_read, "note": self.note or None,
-                "params": [vars(x) for x in self.params], "defaults": self.defaults(printer, nozzle, filament)}
+                "params": [vars(x) for x in self.params], "defaults": self.defaults(printer, nozzle, filament),
+                "movable": self.movable}
 
 
 def _range_params(unit, lo, hi, step):
@@ -229,8 +235,14 @@ def _range_params(unit, lo, hi, step):
             Param("step", "Step", unit, step, hi - lo, step)]
 
 
+# The catalog's printer-neutral models are generated for this; runs use the chosen printer (the first layer follows
+# its bed).
+REFERENCE_PRINTER = {"id": None, "name": "reference", "bed": {"x": 220.0, "y": 220.0}}
+
+
 class FirstLayer(Benchmark):
     key, name = "first_layer", "First layer"
+    movable = False  # its squares span the bed: always at the bed's center, not turned
     summary = "Five single-layer squares (four corners and the center) to check bed leveling and Z offset."
     how_to_read = ("Each square should be one smooth sheet: lines fused with no gaps (too high) and no ridges or "
                    "transparent scraping (too low). Compare corners to find leveling differences; note which square "
@@ -244,7 +256,9 @@ class FirstLayer(Benchmark):
                  "back left": (inset, bed["y"] - inset - s), "back right": (bed["x"] - inset - s, bed["y"] - inset - s),
                  "center": ((bed["x"] - s) / 2, (bed["y"] - s) / 2)}
         mesh = centered([t for x, y in spots.values() for t in box(x, y, 0, x + s, y + s, h)])  # spans this bed
-        return Plan(f"First layer: {printer['name']} ({h} mm)", f"first-layer-{printer['id']}-{h}.stl", mesh,
+        pid = printer.get("id")
+        return Plan(f"First layer: {printer['name']} ({h} mm)" if pid else "First layer",
+                    f"first-layer-{pid}-{h}.stl" if pid else "first-layer.stl", mesh,
                     {"initial_layer_print_height": fmt(h), "skirt_loops": "1", "brim_type": "no_brim"},
                     [{"label": k, "value": None, "where": f"{k} square"} for k in spots])
 
@@ -397,8 +411,57 @@ class Tolerance(Benchmark):
                     centered(mesh), {}, sections)
 
 
+BENCHY_STL = Path(os.environ.get("UCKSLICE_BENCHY_STL", "/app/assets/3DBenchy.stl"))
+
+
+def read_stl(data: bytes) -> list[Tri]:
+    """Triangles of a binary STL (ASCII STL is not needed: the files read here are ours or pinned)."""
+    if len(data) < 84:
+        raise BenchmarkError("not a binary STL", 500)
+    (n,) = struct.unpack_from("<I", data, 80)
+    if len(data) < 84 + 50 * n:
+        raise BenchmarkError("truncated STL", 500)
+    out = []
+    for i in range(n):
+        v = struct.unpack_from("<9f", data, 84 + 50 * i + 12)
+        out.append(((v[0], v[1], v[2]), (v[3], v[4], v[5]), (v[6], v[7], v[8])))
+    return out
+
+
+class Benchy(Benchmark):
+    key, name = "benchy", "#3DBenchy"
+    summary = ("The #3DBenchy boat (CreativeTools, public domain, CC0): an all-round check of overhangs, bridging, "
+               "small details, surface finish and dimensions.")
+    how_to_read = ("Look at each feature listed; note what looked off. Reference sizes from 3dbenchy.com: overall "
+                   "60.00 x 31.00 x 48.00 mm, cargo box opening 12.00 x 10.81 mm, chimney bore 3.00 mm.")
+    _cache: dict[Path, list[Tri]] = {}
+
+    def available(self) -> bool:
+        return BENCHY_STL.is_file()
+
+    def plan(self, p, printer, nozzle, filament):
+        mesh = Benchy._cache.get(BENCHY_STL)
+        if mesh is None:
+            tris = read_stl(BENCHY_STL.read_bytes())
+            z0 = min(q[2] for t in tris for q in t)
+            mesh = Benchy._cache[BENCHY_STL] = centered([tuple((q[0], q[1], q[2] - z0) for q in t) for t in tris])
+        spots = [("hull", "hull overhang and bow curve (layer shifts, curling)"),
+                 ("bridge", "cabin roof and window tops (bridging)"),
+                 ("chimney", "chimney (small layers, cooling, stringing)"),
+                 ("deck", "deck and top surfaces (top layers, pillowing)"),
+                 ("name plate", "stern name plate (fine detail)"),
+                 ("cargo box", "cargo box and rod holder (dimensions, holes)")]
+        return Plan("#3DBenchy", "3DBenchy.stl", mesh, {},
+                    [{"label": k, "value": None, "where": w} for k, w in spots])
+
+
 BENCHMARKS: dict[str, Benchmark] = {b.key: b for b in (FirstLayer(), TempTower(), Flow(), PressureAdvance(),
-                                                       Retraction(), Cube(), Tolerance())}
+                                                       Retraction(), Cube(), Tolerance(), Benchy())}
+
+
+def available() -> list[Benchmark]:
+    """The benchmarks this image can run (Benchy needs its pinned STL)."""
+    return [b for b in BENCHMARKS.values() if b.available()]
 
 
 def get(key: str) -> Benchmark:
@@ -409,6 +472,8 @@ def get(key: str) -> Benchmark:
 
 def make_plan(key: str, params: dict | None, printer: dict, nozzle: str, filament: str) -> tuple[Plan, dict]:
     b = get(key)
+    if not b.available():
+        raise BenchmarkError(f"{b.name} isn't installed in this image", 503)
     p = {**b.defaults(printer, nozzle, filament), **{k: v for k, v in (params or {}).items() if v is not None}}
     for prm in b.params:
         v = p.get(prm.key)

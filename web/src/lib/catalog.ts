@@ -13,6 +13,8 @@ export type FolderNode = {
 	name: string;
 	parent_id: number | null;
 	models: number;
+	/** managed by uckslice (Calibration): no rename, move, delete, subfolders or models moved in or out */
+	locked: boolean;
 	children: FolderNode[];
 };
 export type Model = {
@@ -178,10 +180,14 @@ export function folderOptions(
 	nodes: FolderNode[],
 	prefix = ''
 ): { value: number; label: string }[] {
-	return nodes.flatMap((n) => [
-		{ value: n.id, label: prefix + n.name },
-		...folderOptions(n.children, `${prefix}${n.name} / `)
-	]);
+	return nodes.flatMap((n) =>
+		n.locked
+			? []
+			: [
+					{ value: n.id, label: prefix + n.name },
+					...folderOptions(n.children, `${prefix}${n.name} / `)
+				]
+	);
 }
 
 export const fmtBytes = (n: number) =>

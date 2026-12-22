@@ -217,11 +217,12 @@ def test_run_benchmark_end_to_end(rc, uckprint, settings):
     assert "M104 S215 ; uckslice temp tower" in gcode and "M104 S205" in gcode
 
     m = rc.get(f"/api/models/{j['model_id']}").json()
-    assert m["name"] == "Temperature tower (4 blocks)" and m["tags"] == ["calibration", "temp-tower"]
+    # filed under the benchmark's one catalog model (its defaults); the run's own parameters are on the job
+    assert m["name"] == "Temperature tower (7 blocks)" and m["tags"] == ["calibration", "temp-tower"]
     assert [f["name"] for f in m["folder_path"]] == ["Calibration"]
     assert m["gcode_versions"][0]["benchmark"]["sections"][1]["label"] == "215 °C"
     assert "post" not in m["gcode_versions"][0]["benchmark"]
-    # the same run again: same model (same bytes), a second version
+    # the same run again: same model, a second version
     j2 = wait_done(rc, rc.post("/api/benchmarks/temp_tower/jobs", json={
         "printer": "ender5", "nozzle": "0.4", "filament": "pla", "params": {"start": 220, "end": 205}}).json()["id"])
     assert j2["model_id"] == j["model_id"]
@@ -289,8 +290,9 @@ def test_seeded_benchmark_models_in_the_catalog(settings, tmp_path, uckprint):
     s = replace(settings, profiles_dir=PROFILES, profiles_override_dir=tmp_path / "ovr", seed_benchmarks=True)
     with TestClient(create_app(s)) as c:
         cal = c.get("/api/folders").json()["folders"]
-        # one printer-neutral model per benchmark, plus a second first layer (it follows each bed)
-        assert [f["name"] for f in cal] == ["Calibration"] and cal[0]["models"] == 8
+        # one printer-neutral model per benchmark (the first layer too: runs generate it for the printer's bed)
+        n = len(bm.BENCHMARKS)
+        assert [f["name"] for f in cal] == ["Calibration"] and cal[0]["models"] == n and cal[0]["locked"]
         models = c.get("/api/models", params={"folder_id": cal[0]["id"]}).json()
         assert {m["benchmark"] for m in models} == set(bm.BENCHMARKS)
         lst = c.get("/api/benchmarks/a350/0.4/pla").json()
@@ -298,12 +300,68 @@ def test_seeded_benchmark_models_in_the_catalog(settings, tmp_path, uckprint):
         m = c.get(f"/api/models/{tt['model_id']}").json()
         assert m["benchmark"] == "temp_tower" and m["name"] == "Temperature tower (7 blocks)"
         ender = {b["key"]: b["model_id"] for b in c.get("/api/benchmarks/ender5/0.4/pla").json()}
-        assert [b["key"] for b in lst if b["model_id"] != ender[b["key"]]] == ["first_layer"]  # only it differs
+        assert all(b["model_id"] == ender[b["key"]] for b in lst)
+        fl = c.get(f"/api/models/{ender['first_layer']}").json()
+        assert fl["name"] == "First layer" and fl["filename"] == "first-layer.stl"
         # an old unused default (e.g. a per-printer copy from before) is removed on the next start
         old = bm.stl(bm.place(bm.make_plan("cube", None, ENDER, "0.4", "pla")[0].mesh, ENDER["bed"]), "old")
         o, _ = catalog.add_model_bytes(c.app.state.db, s.data_dir, old, "cube-20mm.stl", name="20 mm calibration cube",
-                                       folder_id=cal[0]["id"])
+                                       folder_id=cal[0]["id"], internal=True)
         c.app.state.db.execute("UPDATE models SET benchmark='cube' WHERE id=?", (o["id"],))
     with TestClient(create_app(s)) as c:  # restart: nothing added twice, the old copy is gone
-        assert c.get("/api/folders").json()["folders"][0]["models"] == 8
+        assert c.get("/api/folders").json()["folders"][0]["models"] == n
         assert c.get(f"/api/models/{o['id']}").status_code == 404
+
+
+def test_calibration_models_and_folder_are_locked(rc, uckprint):
+    rc.get("/api/benchmarks/ender5/0.4/pla")  # catalogs the benchmark models
+    folders = rc.get("/api/folders").json()["folders"]
+    cal = next(f for f in folders if f["name"] == "Calibration")
+    assert cal["locked"]
+    mid = rc.get("/api/models", params={"folder_id": cal["id"]}).json()[0]["id"]
+    assert rc.patch(f"/api/models/{mid}", json={"name": "mine"}).status_code == 403
+    assert rc.patch(f"/api/models/{mid}", json={"tags": ["x"]}).status_code == 403
+    assert rc.patch(f"/api/models/{mid}", json={"folder_id": None}).status_code == 403
+    assert rc.delete(f"/api/models/{mid}").status_code == 403
+    assert rc.patch(f"/api/folders/{cal['id']}", json={"name": "Cal"}).status_code == 403
+    assert rc.delete(f"/api/folders/{cal['id']}").status_code == 403
+    assert rc.post("/api/folders", json={"name": "sub", "parent_id": cal["id"]}).status_code == 403
+    # nothing of the user's goes in
+    up = rc.post("/api/models", files={"file": ("mine.stl", bm.stl(bm.box(0, 0, 0, 5, 5, 5)))}).json()
+    assert rc.patch(f"/api/models/{up['id']}", json={"folder_id": cal["id"]}).status_code == 403
+    r = rc.post("/api/models", data={"folder_id": str(cal["id"])},
+                files={"file": ("other.stl", bm.stl(bm.box(0, 0, 0, 6, 6, 6)))})
+    assert r.status_code == 403
+    # the print log still works on them
+    assert rc.post(f"/api/models/{mid}/prints", json={"printer": "ender5", "outcome": "completed", "verdict": "success"}).status_code == 201
+
+
+def test_first_layer_is_generated_for_the_printer(rc, uckprint):
+    def preview(printer):
+        r = rc.post("/api/benchmarks/first_layer/preview", json={"printer": printer, "nozzle": "0.4", "filament": "pla"})
+        assert r.status_code == 200 and r.headers["content-type"] == "model/stl"
+        mesh = bm.read_stl(r.content)
+        x0, y0, x1, y1 = bm.footprint(mesh)
+        return x1 - x0, y1 - y0
+    ender, a350 = preview("ender5"), preview("a350")
+    assert ender == pytest.approx((230 - 50, 225 - 50)) and a350 == pytest.approx((320 - 50, 350 - 50))
+    info = {b["key"]: b for b in rc.get("/api/benchmarks/a350/0.4/pla").json()}
+    assert info["first_layer"]["movable"] is False and info["cube"]["movable"] is True
+    # a placement is ignored: its squares span the bed
+    j = rc.post("/api/benchmarks/first_layer/jobs", json={"printer": "a350", "nozzle": "0.4", "filament": "pla",
+                                                         "placement": {"x": 50, "y": 50, "rot_z": 30}})
+    assert j.status_code == 201, j.text
+    assert j.json()["benchmark"]["placement"] == {"x": None, "y": None, "rot_z": 0.0}
+    assert j.json()["model_id"] == info["first_layer"]["model_id"]
+
+
+def test_benchy(rc, uckprint, benchy_stl, monkeypatch):
+    p, _ = plan("benchy")
+    x0, y0, x1, y1 = bm.footprint(p.mesh)
+    assert (x1 - x0, y1 - y0) == pytest.approx((60, 31)) and min(v[2] for t in p.mesh for v in t) == 0
+    assert [s["label"] for s in p.sections][:2] == ["hull", "bridge"]
+    # an image without the file doesn't offer it
+    monkeypatch.setattr(bm, "BENCHY_STL", benchy_stl.parent / "missing.stl")
+    assert "benchy" not in {b["key"] for b in rc.get("/api/benchmarks/ender5/0.4/pla").json()}
+    r = rc.post("/api/benchmarks/benchy/jobs", json={"printer": "ender5", "nozzle": "0.4", "filament": "pla"})
+    assert r.status_code == 503

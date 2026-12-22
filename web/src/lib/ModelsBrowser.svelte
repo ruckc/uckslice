@@ -60,6 +60,8 @@
 	const byId = $derived<Record<number, FolderNode>>(
 		Object.fromEntries(flatten(folders).map((f) => [f.id, f]))
 	);
+	// new folders and uploads go here; never into a locked folder (Calibration): there they go to the top level
+	const targetFolder = $derived(folderId !== null && byId[folderId]?.locked ? null : folderId);
 	const searching = $derived(query.trim() !== '' || activeTags.length > 0);
 	const title = $derived(
 		view === 'all' ? 'All models' : view === 'unfiled' ? 'Unfiled' : (byId[view]?.name ?? 'Folder')
@@ -148,7 +150,7 @@
 	// --- folders ------------------------------------------------------------------------------------------------
 	function openCreate() {
 		folderName = '';
-		folderDialog = { mode: 'create', parent: folderId };
+		folderDialog = { mode: 'create', parent: targetFolder };
 	}
 	async function saveFolder() {
 		const d = folderDialog;
@@ -221,8 +223,17 @@
 	// --- drag and drop: folders and models onto folders (or Unfiled) ----------------------------------------------
 	const isFolder = (n: TreeNode) => n.id.startsWith('f:');
 	const isModel = (n: TreeNode) => n.id.startsWith('m:');
+	/** uckslice's own: the Calibration folder and the benchmark models in it can't be moved */
+	const locked = (n: TreeNode) =>
+		isFolder(n) ? !!(n.data as FolderNode).locked : isModel(n) && !!(n.data as Model).benchmark;
 	function canDrop(sources: TreeNode[], target: TreeNode, position: 'before' | 'after' | 'inside') {
 		if (!sources.every((s) => isFolder(s) || isModel(s))) return false;
+		if (sources.some(locked)) return false;
+		if (isFolder(target)) {
+			const f = target.data as FolderNode;
+			const into = position === 'inside' ? f : f.parent_id !== null ? byId[f.parent_id] : null;
+			if (into?.locked) return false;
+		}
 		if (target.id === 'unfiled') return position === 'inside';
 		if (isFolder(target)) return true;
 		return false;
@@ -245,7 +256,7 @@
 		let last: (Model & { created: boolean }) | null = null;
 		for (const f of files) {
 			try {
-				last = await catalogApi.upload(f, folderId);
+				last = await catalogApi.upload(f, targetFolder);
 				toasts.success(
 					last.created
 						? `Added ${last.name}`
@@ -318,13 +329,13 @@
 					if (isModel(n)) void goto(`/models/${(n.data as Model).id}`);
 					else if (n.id !== selected) void goto(href(n.id));
 				}}
-				nodeMenu={(n) => (isFolder(n) ? folderItems(n.data as FolderNode) : [])}
+				nodeMenu={(n) => (isFolder(n) && !locked(n) ? folderItems(n.data as FolderNode) : [])}
 				draggable
 				{canDrop}
 				{ondrop}
 			>
 				{#snippet nodeActions(n)}
-					{#if isFolder(n)}
+					{#if isFolder(n) && !locked(n)}
 						<MenuButton
 							label={`Actions for ${n.label}`}
 							icon="more"
