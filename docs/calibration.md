@@ -1,12 +1,15 @@
 # Calibration benchmarks
 
 Benchmarks are test prints that tune a printer for a nozzle and filament. Each one is a model in the catalog's
-**Calibration** folder (added for every printer at startup, with that printer's default sweep; set
-`UCKSLICE_SEED_BENCHMARKS=0` to skip). Open one in the slicer (`/models/<id>/slice`): instead of custom settings it
-shows the sweep (start, end, step), and slicing generates the model for those values. A benchmark run is a normal slice job: send it to uckprint, print it, then on its model page mark the
+**Calibration** folder, added at startup with the default sweep (`UCKSLICE_SEED_BENCHMARKS=0` skips it). The models are
+printer-neutral, centered on the origin, so there is one per benchmark; only the first layer has one per printer, since
+its squares follow that bed. Open one in the slicer (`/models/<id>/slice`): instead of custom settings it shows the
+sweep (start, end, step), and slicing generates the model for those values. The plate starts it at the bed's center;
+you can move it and turn it about Z (tilting and scaling are locked, because sections are by height), and the run is
+sliced exactly there. A benchmark run is a normal slice job: send it to uckprint, print it, then on its model page mark the
 best section (e.g. the 215 °C block). The **Calibrate** page (`/calibrate`) links each benchmark to its model and shows the latest result per printer, nozzle, filament and benchmark.
 Code: `api/uckslice/benchmarks.py` (models, sweep), `api/uckslice/calibration.py` (API); schema: migration
-`0005_benchmarks.sql`, `0006_benchmark_models.sql` (`models.benchmark`).
+`0005_benchmarks.sql`, `0006_benchmark_models.sql` (`models.benchmark`), `0007_job_placed.sql`.
 
 ## The benchmarks
 
@@ -48,6 +51,14 @@ exactly 0.80–1.20 × extrusion per mm.
 **Firmware:** pressure advance needs Marlin with `LIN_ADVANCE`; without it M900 is ignored and every section looks the
 same.
 
+## Placement
+
+Orca's CLI arranges every model it is given: it moves it to the bed's center and may turn it. Runs are therefore
+sliced with `--arrange 0 --orient 0` (jobs `placed`), from a copy placed in bed coordinates, while the catalog keeps
+the origin-centered model. The flow sweep follows the turn: a move's pad is found along the pads' direction. Checked
+with the real engine: a cube placed at (60, 70) prints there, and flow pads turned 90° scale exactly 0.80 to 1.20 per
+pad along Y.
+
 ## Results
 
 - Prints of a benchmark job are logged like any print (from uckprint's events, or by hand). On the model page the
@@ -62,7 +73,7 @@ same.
 | Method | Path | |
 |---|---|---|
 | GET | `/api/benchmarks/{printer}/{nozzle}/{filament}` | the benchmarks, with parameters, the defaults for that combination and `model_id` (the catalog model to open in the slicer) |
-| POST | `/api/benchmarks/{key}/jobs` | `{printer, nozzle, filament, params?}`: generate the model (catalog folder *Calibration*, tags `calibration` and the benchmark) and queue its slice; returns the job with `benchmark.sections` |
+| POST | `/api/benchmarks/{key}/jobs` | `{printer, nozzle, filament, params?, placement?}`: `placement` is `{x?, y?, rot_z}` (the footprint's center on the bed in mm, default the bed's center; turn about Z in degrees; 422 if it doesn't fit). Generate the model (catalog folder *Calibration*, tags `calibration` and the benchmark) and queue its slice; returns the job with `benchmark.sections` |
 | GET | `/api/benchmarks/results` | results as above |
 | PATCH | `/api/prints/{id}` | `{pick}`: one of the run's section values (422 otherwise) |
 

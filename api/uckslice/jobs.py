@@ -70,7 +70,8 @@ class JobQueue:
             except (KeyError, OSError, ValueError) as e:
                 return self._fail(jid, f"cannot apply overrides: {e}")
         job_dir = self.data_dir / "jobs" / str(jid)
-        req = SliceRequest(Path(job["model_path"]), job_dir / "out", prof, overrides)
+        req = SliceRequest(Path(job["model_path"]), job_dir / "out", prof, overrides,
+                           keep_position=bool(job.get("placed")))
         # the exact settings handed to the slicer, kept with the G-code (catalog: compare versions)
         settings_sha = catalog.write_settings(job_dir, prof.machine, prof.process, prof.filament)
         try:

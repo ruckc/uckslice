@@ -228,3 +228,14 @@ def test_delete_model_removes_file_and_history(client, settings, uckprint):
 @pytest.mark.parametrize("bad", ["", " ", "x" * 81])
 def test_bad_folder_names(client, bad):
     assert client.post("/api/folders", json={"name": bad}).status_code == 422
+
+
+def test_placed_uploads_keep_their_position(client):
+    """The plate's arrangement is sliced where it is (no arranging); a file as uploaded is centered by the slicer."""
+    db = client.app.state.db
+    m = upload(client)
+    plain = slice_job(client)
+    placed = slice_job(client, model_id=m["id"], with_file=True, placed="true")
+    catalog_only = slice_job(client, model_id=m["id"], placed="true")  # no upload: nothing was placed
+    flags = {r["id"]: r["placed"] for r in db.all("SELECT id, placed FROM jobs")}
+    assert flags[plain["id"]] is False and flags[placed["id"]] is True and flags[catalog_only["id"]] is False

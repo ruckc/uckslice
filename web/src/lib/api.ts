@@ -38,6 +38,8 @@ export type JobOptions = {
 	derivedProfile?: string | null;
 	/** Catalog model this slice is a version of (the upload may be the plate's re-arranged copy). */
 	modelId?: number | null;
+	/** the model is the plate's arrangement (bed coordinates): the slicer keeps its position */
+	placed?: boolean;
 };
 
 const NOZZLES = [0.2, 0.4, 0.6, 0.8];
@@ -161,6 +163,7 @@ export const api = {
 			body.append('overrides', JSON.stringify(options.overrides));
 		if (options.derivedProfile) body.append('derived_profile', options.derivedProfile);
 		if (options.modelId != null) body.append('model_id', String(options.modelId));
+		if (options.placed) body.append('placed', 'true');
 		return call<Job>(
 			'/jobs',
 			() => {

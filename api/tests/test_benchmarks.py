@@ -9,11 +9,18 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from uckslice import benchmarks as bm
+from uckslice import benchmarks as bm, catalog
 from uckslice.main import create_app
 
 PROFILES = Path(__file__).resolve().parents[2] / "profiles"
 ENDER = {"id": "ender5", "name": "Creality Ender 5", "bed": {"x": 230, "y": 225, "z": 300}}
+
+
+def read_stl(path):
+    data = Path(path).read_bytes()
+    n = struct.unpack("<I", data[80:84])[0]
+    return [tuple(struct.unpack("<3f", data[84 + 50 * i + 12 + 12 * k:84 + 50 * i + 24 + 12 * k]) for k in range(3))
+            for i in range(n)]
 
 
 def plan(key, params=None, filament="pla"):
@@ -27,7 +34,7 @@ def volume(tris):
 
 
 @pytest.mark.parametrize("key", list(bm.BENCHMARKS))
-def test_meshes_are_closed_outward_and_on_the_bed(key):
+def test_meshes_are_closed_outward_and_centered_on_the_origin(key):
     p, _ = plan(key)
     edges = collections.Counter()
     for t in p.mesh:
@@ -39,8 +46,11 @@ def test_meshes_are_closed_outward_and_on_the_bed(key):
     xs = [v[0] for t in p.mesh for v in t]
     ys = [v[1] for t in p.mesh for v in t]
     zs = [v[2] for t in p.mesh for v in t]
-    assert 0 <= min(xs) and max(xs) <= 230 and 0 <= min(ys) and max(ys) <= 225 and min(zs) == 0
-    assert abs((min(xs) + max(xs)) / 2 - 115) < 1e-6 and abs((min(ys) + max(ys)) / 2 - 112.5) < 1e-6
+    assert min(zs) == 0  # printer-neutral: the slicer places it
+    assert abs(min(xs) + max(xs)) < 1e-6 and abs(min(ys) + max(ys)) < 1e-6
+    on_bed = bm.place(p.mesh, ENDER["bed"])
+    x0, y0, x1, y1 = bm.footprint(on_bed)
+    assert abs((x0 + x1) / 2 - 115) < 1e-6 and abs((y0 + y1) / 2 - 112.5) < 1e-6 and 0 <= x0 and x1 <= 230
     data = bm.stl(p.mesh)
     assert struct.unpack("<I", data[80:84])[0] == len(p.mesh) and len(data) == 84 + 50 * len(p.mesh)
 
@@ -135,6 +145,31 @@ def test_flow_scales_each_pad(tmp_path):
     assert es[0].endswith("E0.90000") and es[1].endswith("E1") and es[2].endswith("E1.10000")
 
 
+def test_flow_pads_turned_on_the_plate(tmp_path):
+    p, used = plan("flow", {"start": -10, "end": 10, "step": 10})
+    p.post["angle"] = 90  # the plate turned the row: pads now run along +Y
+
+    def body(z):  # Y-only moves, so a move's pad comes from its Y midpoint
+        lines = []
+        for i in range(3):
+            y = 60 + i * 18
+            lines += [f"G1 X100 Y{y} F9000", f"G1 Y{y + 15} E1"]
+        return lines
+    out, _ = run_post(tmp_path, p.record("flow", used, "%"), layers(0.4, body=body))
+    es = [ln for ln in out if ln.startswith("G1 Y") and " E" in ln]
+    assert [e.split("E")[-1] for e in es[:3]] == ["0.90000", "1", "1.10000"]
+
+
+def test_placement_turns_and_moves_and_must_fit():
+    p, _ = plan("flow")  # 9 pads in a row along X: 159 mm wide, 18 deep (with the tab)
+    flat = bm.footprint(bm.place(p.mesh, ENDER["bed"]))
+    turned = bm.footprint(bm.place(p.mesh, ENDER["bed"], 60, 100, 90))
+    assert round(flat[2] - flat[0]) == 159 and round(turned[3] - turned[1]) == 159
+    assert abs((turned[0] + turned[2]) / 2 - 60) < 1e-6 and abs((turned[1] + turned[3]) / 2 - 100) < 1e-6
+    with pytest.raises(bm.BenchmarkError, match="doesn't fit on the bed"):
+        bm.place(p.mesh, ENDER["bed"], 20, 100, 0)
+
+
 def test_needs_relative_e_and_layers(tmp_path):
     p, used = plan("retraction")
     with pytest.raises(bm.BenchmarkError, match="relative extrusion"):
@@ -190,6 +225,18 @@ def test_run_benchmark_end_to_end(rc, uckprint, settings):
     j2 = wait_done(rc, rc.post("/api/benchmarks/temp_tower/jobs", json={
         "printer": "ender5", "nozzle": "0.4", "filament": "pla", "params": {"start": 220, "end": 205}}).json()["id"])
     assert j2["model_id"] == j["model_id"]
+    assert j["benchmark"]["placement"] == {"x": None, "y": None, "rot_z": 0.0}  # the bed's center
+    # the plate's placement: catalogued model unchanged (printer-neutral), the job's file is turned and moved
+    j3 = rc.post("/api/benchmarks/temp_tower/jobs", json={
+        "printer": "ender5", "nozzle": "0.4", "filament": "pla", "params": {"start": 220, "end": 205},
+        "placement": {"x": 60, "y": 70, "rot_z": 45}}).json()
+    assert j3["model_id"] == j["model_id"] and j3["benchmark"]["placement"] == {"x": 60, "y": 70, "rot_z": 45}
+    mesh = read_stl(rc.app.state.s.data_dir / "jobs" / str(j3["id"]) / j3["model_name"])
+    x0, y0, x1, y1 = bm.footprint(mesh)
+    assert abs((x0 + x1) / 2 - 60) < 1e-4 and abs((y0 + y1) / 2 - 70) < 1e-4
+    off = rc.post("/api/benchmarks/temp_tower/jobs", json={
+        "printer": "ender5", "nozzle": "0.4", "filament": "pla", "placement": {"x": 2, "y": 2}})
+    assert off.status_code == 422 and "doesn't fit" in off.json()["detail"]
 
     # printed via uckprint, then judged with a pick
     w = rc.app.state.watcher
@@ -242,12 +289,21 @@ def test_seeded_benchmark_models_in_the_catalog(settings, tmp_path, uckprint):
     s = replace(settings, profiles_dir=PROFILES, profiles_override_dir=tmp_path / "ovr", seed_benchmarks=True)
     with TestClient(create_app(s)) as c:
         cal = c.get("/api/folders").json()["folders"]
-        assert [f["name"] for f in cal] == ["Calibration"] and cal[0]["models"] == 14  # 7 benchmarks x 2 printers
+        # one printer-neutral model per benchmark, plus a second first layer (it follows each bed)
+        assert [f["name"] for f in cal] == ["Calibration"] and cal[0]["models"] == 8
         models = c.get("/api/models", params={"folder_id": cal[0]["id"]}).json()
         assert {m["benchmark"] for m in models} == set(bm.BENCHMARKS)
         lst = c.get("/api/benchmarks/a350/0.4/pla").json()
         tt = next(b for b in lst if b["key"] == "temp_tower")
         m = c.get(f"/api/models/{tt['model_id']}").json()
         assert m["benchmark"] == "temp_tower" and m["name"] == "Temperature tower (7 blocks)"
-    with TestClient(create_app(s)) as c:  # restart: nothing added twice
-        assert c.get("/api/folders").json()["folders"][0]["models"] == 14
+        ender = {b["key"]: b["model_id"] for b in c.get("/api/benchmarks/ender5/0.4/pla").json()}
+        assert [b["key"] for b in lst if b["model_id"] != ender[b["key"]]] == ["first_layer"]  # only it differs
+        # an old unused default (e.g. a per-printer copy from before) is removed on the next start
+        old = bm.stl(bm.place(bm.make_plan("cube", None, ENDER, "0.4", "pla")[0].mesh, ENDER["bed"]), "old")
+        o, _ = catalog.add_model_bytes(c.app.state.db, s.data_dir, old, "cube-20mm.stl", name="20 mm calibration cube",
+                                       folder_id=cal[0]["id"])
+        c.app.state.db.execute("UPDATE models SET benchmark='cube' WHERE id=?", (o["id"],))
+    with TestClient(create_app(s)) as c:  # restart: nothing added twice, the old copy is gone
+        assert c.get("/api/folders").json()["folders"][0]["models"] == 8
+        assert c.get(f"/api/models/{o['id']}").status_code == 404

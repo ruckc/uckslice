@@ -141,10 +141,11 @@ def create_app(settings: Settings | None = None, engine: EngineAdapter | None = 
     def create_job(request: Request, model: UploadFile | None = File(None), model_id: int | None = Form(None),
                    printer: str = Form(...), nozzle: str = Form(...), filament: str = Form(...),
                    brick_layers: bool = Form(False), overrides: str | None = Form(None),
-                   derived_profile: str | None = Form(None)):
+                   derived_profile: str | None = Form(None), placed: bool = Form(False)):
         """Slice a model. Give `model` (an upload; catalogued, same bytes = same catalog model), `model_id` (slice the
         catalog file), or both (slice the upload, e.g. the plate's arrangement, as a version of catalog model
-        `model_id`)."""
+        `model_id`). `placed`: the upload is already where it should print (the plate's bed coordinates), so the
+        slicer keeps its position instead of centering it."""
         st = request.app.state
         if printer not in st.printers:
             raise HTTPException(422, "unknown printer")
@@ -168,19 +169,19 @@ def create_app(settings: Settings | None = None, engine: EngineAdapter | None = 
         except catalog.CatalogError as e:
             raise HTTPException(422 if e.status == 404 else e.status, e.message)
         jid = insert_job(st, printer, nozzle, filament, brick_layers, opts, name, cm["id"], src,
-                         None if src is not None else model.file)
+                         None if src is not None else model.file, placed=placed and model is not None)
         return job_view(st, jid)
 
     def insert_job(st, printer, nozzle, filament, brick_layers, opts, name, model_id, src=None, stream=None,
-                   benchmark: dict | None = None) -> int:
+                   benchmark: dict | None = None, placed: bool = False) -> int:
         """Queue a slice job of catalog model `model_id`: link the catalog file `src` into the job, or write `stream`
         (an upload of the plate's arrangement)."""
         jid = st.db.insert("INSERT INTO jobs(printer,nozzle,filament,brick_layers,model_name,status,overrides,"
-                           "derived_profile,effective_overrides,model_id,benchmark) "
-                           "VALUES(?,?,?,?,?, 'queued',?,?,?,?,?) RETURNING id",
+                           "derived_profile,effective_overrides,model_id,benchmark,placed) "
+                           "VALUES(?,?,?,?,?, 'queued',?,?,?,?,?,?) RETURNING id",
                            (printer, nozzle, filament, bool(brick_layers), name, json.dumps(opts["overrides"]),
                             opts["derived_profile"], json.dumps(opts["effective"]), model_id,
-                            json.dumps(benchmark) if benchmark else None))
+                            json.dumps(benchmark) if benchmark else None, bool(placed or benchmark)))
         d = st.s.data_dir / "jobs" / str(jid)
         d.mkdir(parents=True, exist_ok=True)
         mp = d / name

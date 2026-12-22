@@ -36,6 +36,10 @@ def test_orca_xvfb_command():
     from pathlib import Path
     c = OrcaAdapter("orca", xvfb=True).build_command(*[Path(x) for x in "abcde"])
     assert c[:2] == ["xvfb-run", "-a"]
+    assert "--arrange" not in c  # files sliced as uploaded: Orca centers them
+    kept = OrcaAdapter("orca").build_command(*[Path(x) for x in "abcde"], keep_position=True)
+    assert kept[kept.index("--arrange"):kept.index("--arrange") + 4] == ["--arrange", "0", "--orient", "0"]
+    assert kept[-1] == "d"  # the model stays last
 
 
 def test_orca_failure(settings, tmp_path, monkeypatch):
@@ -287,7 +291,7 @@ def test_db_wrapper_and_migrations(settings):
     from uckslice.db import DB
     db = DB(settings.database_url)
     db.migrate()  # idempotent
-    assert [r["version"] for r in db.all("SELECT version FROM schema_migrations")] == ["0001_initial", "0002_send_status", "0003_uckprint", "0004_catalog", "0005_benchmarks", "0006_benchmark_models"]
+    assert [r["version"] for r in db.all("SELECT version FROM schema_migrations")] == ["0001_initial", "0002_send_status", "0003_uckprint", "0004_catalog", "0005_benchmarks", "0006_benchmark_models", "0007_job_placed"]
     jid = db.insert("INSERT INTO jobs(printer,status) VALUES(?,'queued') RETURNING id", ("a",))
     row = db.one("SELECT * FROM jobs WHERE id=?", (jid,))
     assert row["sent"] is False and len(row["created_at"]) == 19 and row["finished_at"] is None

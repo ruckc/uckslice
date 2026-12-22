@@ -15,6 +15,7 @@ class SliceRequest:
     output_dir: Path
     profile: ResolvedProfile
     overrides: dict = field(default_factory=dict)  # per-job process overrides
+    keep_position: bool = False  # the model is placed on the bed already: don't arrange or orient it
 
 
 @dataclass

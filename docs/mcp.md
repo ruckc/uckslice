@@ -35,7 +35,7 @@ All slicing options are explicit parameters (no defaults) so results never depen
 | `organize_model` | no | no | yes | no | rename, move to a `folder` path (created if missing), set `tags` or `notes` |
 | `record_print_result` | no | no | yes | no | `print_id, verdict (success/failure), notes`, `pick` (benchmark prints: the best section's value): judge a logged print |
 | `list_benchmarks` | yes | no | yes | no | calibration benchmarks for a printer, nozzle and filament: what they test, how to read them, parameters and defaults |
-| `run_benchmark` | no | no | no | no | `benchmark, printer, nozzle, filament, params?`: generate the model and queue its slice with the sweep; never prints |
+| `run_benchmark` | no | no | no | no | `benchmark, printer, nozzle, filament, params?, rot_z?, x?, y?`: generate the model and queue its slice with the sweep (bed center unless x/y; rot_z turns it about Z); never prints |
 | `calibration_results` | yes | no | yes | no | latest pick or verdict per printer, nozzle, filament and benchmark |
 
 `start_print` returns an error unless `confirm` is exactly `true`; clients should only set it after the user approves.

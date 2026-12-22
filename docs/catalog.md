@@ -17,6 +17,9 @@ schema: migration `0004_catalog.sql`.
   Slicing from the catalog (the model page's **Slice this model**, i.e. `/models/<id>/slice`, or `model_id` on
   `POST /api/jobs` / MCP `submit_slice_job`) links the job to that model; when the plate re-arranged the model the
   uploaded copy is sliced, still as a version of the same model.
+- **Position.** The slicer page uploads the plate's arrangement with `placed=true`, so Orca slices it where the plate
+  put it (`--arrange 0 --orient 0`). A file sliced as uploaded (API, MCP, the catalog file unchanged) is centered on
+  the bed by Orca.
 - Jobs from before the catalog are catalogued once at startup (`catalog.backfill`).
 - Accepted: `.stl .3mf .obj .step .stp .amf`, up to 200 MB.
 

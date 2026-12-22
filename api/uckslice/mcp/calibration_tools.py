@@ -23,14 +23,17 @@ def register(mcp, deps: Deps) -> None:
     @mcp.tool(title="Run benchmark",
               annotations=ann("Slice a calibration benchmark", destructive=False, idempotent=False))
     def run_benchmark(benchmark: str, printer: str, nozzle: str, filament: str,
-                      params: dict[str, float] | None = None) -> dict:
+                      params: dict[str, float] | None = None, rot_z: float = 0, x: float | None = None,
+                      y: float | None = None) -> dict:
         """Generate a benchmark model (kept in the catalog's Calibration folder) and queue its slice with the sweep
         applied (e.g. a temperature per tower block). params overrides the defaults from list_benchmarks (start, end,
-        step). Returns the job, whose benchmark.sections say which part of the print got which value. Does not touch
-        any printer: send it with send_job_to_printer like any job."""
+        step). The model is centered on the bed unless x/y (bed mm, the footprint's center) are given;
+        rot_z turns it about Z in degrees. Returns the job, whose benchmark.sections say which part of the print got
+        which value. Does not touch any printer: send it with send_job_to_printer like any job."""
         req = SimpleNamespace(app=SimpleNamespace(state=deps.st))
         try:
-            jid = calibration.start_run(req, benchmark, printer, nozzle, filament, params, current_principal()[0])
+            jid = calibration.start_run(req, benchmark, printer, nozzle, filament, params, current_principal()[0],
+                                         {"x": x, "y": y, "rot_z": rot_z})
         except HTTPException as e:
             raise ToolError(e.detail if isinstance(e.detail, str) else str(e.detail))
         return deps.st.job_view(deps.st, jid)

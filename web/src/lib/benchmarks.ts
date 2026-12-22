@@ -60,7 +60,14 @@ export const benchmarksApi = {
 		),
 	run: (
 		key: string,
-		body: { printer: string; nozzle: string; filament: string; params: Record<string, number> }
+		body: {
+			printer: string;
+			nozzle: string;
+			filament: string;
+			params: Record<string, number>;
+			/** where the plate put it (footprint center, mm) and its turn about Z; default the bed's center */
+			placement?: { x: number; y: number; rot_z: number };
+		}
 	) => req<ApiJob>(`/benchmarks/${key}/jobs`, json('POST', body)),
 	results: () => req<CalibrationResult[]>('/benchmarks/results')
 };

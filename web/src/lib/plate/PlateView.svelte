@@ -2,7 +2,13 @@
 	import { Button, NumberInput } from '@ruckc/truss-ui';
 	import { PlateScene, identity, loadGeometry, type Bed, type Transform } from './scene';
 
-	let { file, bed }: { file: File | null; bed: Bed | null } = $props();
+	/** `lockTilt`: only move and turn about Z (calibration benchmarks: their sections are by height, and scaling would
+	 * change what they measure). */
+	let {
+		file,
+		bed,
+		lockTilt = false
+	}: { file: File | null; bed: Bed | null; lockTilt?: boolean } = $props();
 
 	let host: HTMLDivElement;
 	let plate: PlateScene | null = null;
@@ -66,6 +72,13 @@
 		if (v === null || v <= 0) return;
 		if (uniform) t.scale = { x: v, y: v, z: v };
 		else t.scale[axis] = v;
+	}
+
+	/** Where the model sits: its footprint's center on the bed (mm) and its turn about Z (degrees). */
+	export function placement(): { x: number; y: number; rot_z: number } | null {
+		const b = plate?.bounds(t);
+		if (!b || !loaded) return null;
+		return { x: (b.min.x + b.max.x) / 2, y: (b.min.y + b.max.y) / 2, rot_z: t.rot.z };
 	}
 
 	/** The model file to upload: STL baked from the transformed geometry, or the original if no plate. */
@@ -158,9 +171,9 @@
 			</fieldset>
 
 			<fieldset>
-				<legend>Rotate (deg)</legend>
+				<legend>{lockTilt ? 'Turn (deg)' : 'Rotate (deg)'}</legend>
 				<div class="triple">
-					{#each axes as a (a)}
+					{#each lockTilt ? (['z'] as const) : axes as a (a)}
 						<NumberInput
 							label={a.toUpperCase()}
 							step={15}
@@ -171,25 +184,31 @@
 				</div>
 			</fieldset>
 
-			<fieldset>
-				<legend>Scale</legend>
-				<label class="chk"><input type="checkbox" bind:checked={uniform} /> Uniform</label>
-				<div class="triple">
-					{#each axes as a (a)}
-						<NumberInput
-							label={a.toUpperCase()}
-							step={0.1}
-							min={0.01}
-							value={Math.round(t.scale[a] * 1000) / 1000}
-							onchange={(v) => setScale(a, v)}
-						/>
-					{/each}
-				</div>
+			{#if lockTilt}
 				<div class="row">
-					<Button size="sm" variant="tonal" onclick={fit}>Fit to bed</Button>
 					<Button size="sm" variant="tonal" onclick={reset}>Reset</Button>
 				</div>
-			</fieldset>
+			{:else}
+				<fieldset>
+					<legend>Scale</legend>
+					<label class="chk"><input type="checkbox" bind:checked={uniform} /> Uniform</label>
+					<div class="triple">
+						{#each axes as a (a)}
+							<NumberInput
+								label={a.toUpperCase()}
+								step={0.1}
+								min={0.01}
+								value={Math.round(t.scale[a] * 1000) / 1000}
+								onchange={(v) => setScale(a, v)}
+							/>
+						{/each}
+					</div>
+					<div class="row">
+						<Button size="sm" variant="tonal" onclick={fit}>Fit to bed</Button>
+						<Button size="sm" variant="tonal" onclick={reset}>Reset</Button>
+					</div>
+				</fieldset>
+			{/if}
 		{/if}
 	</div>
 </section>

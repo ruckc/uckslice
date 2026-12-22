@@ -1,6 +1,7 @@
 """Calibration benchmarks: generated test models plus a sweep that uckslice applies to the sliced G-code.
 
-Each benchmark makes a closed mesh (binary STL) centered on the printer's bed, a set of per-job overrides for the
+Each benchmark makes a closed mesh (binary STL) centered on the origin (the slicer places it: the bed's center, or
+where the plate put it, turned about Z), a set of per-job overrides for the
 slicer, and a list of *sections*: which part of the print got which value (a block of the temperature tower, a flow
 pad, a peg). OrcaSlicer's own calibration tests vary values in its GUI, which the CLI can't do, so uckslice applies the
 sweep itself after slicing (`postprocess`): it inserts M104/M900 at section boundaries (found from Orca's
@@ -132,11 +133,32 @@ def shift(tris: list[Tri], dx: float, dy: float) -> list[Tri]:
     return [tuple((p[0] + dx, p[1] + dy, p[2]) for p in t) for t in tris]
 
 
-def center_on(tris: list[Tri], bed: dict) -> list[Tri]:
-    """Center the mesh's XY footprint on the bed, in bed coordinates (correct whether or not the slicer re-centers)."""
+def footprint(tris: list[Tri]) -> tuple[float, float, float, float]:
     xs = [p[0] for t in tris for p in t]
     ys = [p[1] for t in tris for p in t]
-    return shift(tris, bed["x"] / 2 - (min(xs) + max(xs)) / 2, bed["y"] / 2 - (min(ys) + max(ys)) / 2)
+    return min(xs), min(ys), max(xs), max(ys)
+
+
+def centered(tris: list[Tri]) -> list[Tri]:
+    """The mesh with its XY footprint centered on the origin: printer-neutral, so one catalog model serves every bed."""
+    x0, y0, x1, y1 = footprint(tris)
+    return shift(tris, -(x0 + x1) / 2, -(y0 + y1) / 2)
+
+
+def place(tris: list[Tri], bed: dict, x: float | None = None, y: float | None = None, rot_z: float = 0) -> list[Tri]:
+    """Turn an origin-centered mesh `rot_z` degrees about Z (counter-clockwise seen from above) and center its footprint
+    at (x, y) in bed coordinates (default: the bed's center). Tilting is not offered: sections are by height."""
+    a = math.radians(rot_z)
+    c, s = math.cos(a), math.sin(a)
+    tris = centered([tuple((p[0] * c - p[1] * s, p[0] * s + p[1] * c, p[2]) for p in t) for t in tris])
+    x = bed["x"] / 2 if x is None else x
+    y = bed["y"] / 2 if y is None else y
+    out = shift(tris, x, y)
+    x0, y0, x1, y1 = footprint(out)
+    if x0 < -0.5 or y0 < -0.5 or x1 > bed["x"] + 0.5 or y1 > bed["y"] + 0.5:
+        raise BenchmarkError(f"the model ({x1 - x0:.0f} x {y1 - y0:.0f} mm) doesn't fit on the bed there: move or turn "
+                             "it, or use fewer sections")
+    return out
 
 
 # --- benchmarks -----------------------------------------------------------------------------------------------------
@@ -221,7 +243,7 @@ class FirstLayer(Benchmark):
         spots = {"front left": (inset, inset), "front right": (bed["x"] - inset - s, inset),
                  "back left": (inset, bed["y"] - inset - s), "back right": (bed["x"] - inset - s, bed["y"] - inset - s),
                  "center": ((bed["x"] - s) / 2, (bed["y"] - s) / 2)}
-        mesh = [t for x, y in spots.values() for t in box(x, y, 0, x + s, y + s, h)]
+        mesh = centered([t for x, y in spots.values() for t in box(x, y, 0, x + s, y + s, h)])  # spans this bed
         return Plan(f"First layer: {printer['name']} ({h} mm)", f"first-layer-{printer['id']}-{h}.stl", mesh,
                     {"initial_layer_print_height": fmt(h), "skirt_loops": "1", "brim_type": "no_brim"},
                     [{"label": k, "value": None, "where": f"{k} square"} for k in spots])
@@ -251,7 +273,7 @@ class TempTower(Benchmark):
             z = i * B
             left += [(0, z + 0.4), (0.8, z + 0.4), (0.8, z - 0.4), (0, z - 0.4)]
         profile = [(0, 0)] + right + left
-        mesh = center_on(xz_prism(profile, 0, 10), printer["bed"])
+        mesh = centered(xz_prism(profile, 0, 10))
         sections = [{"label": f"{fmt(t)} °C", "value": t, "where": f"block {i + 1} from the bottom "
                      f"(z {fmt(i * B)}–{fmt((i + 1) * B)} mm)"} for i, t in enumerate(temps)]
         start = fmt(temps[0])
@@ -276,7 +298,7 @@ class Retraction(Benchmark):
         if min(lens) < 0:
             raise BenchmarkError("retraction length can't be negative")
         H, S = len(lens) * self.SECTION, self.SECTION
-        mesh = center_on(box(0, 0, 0, 6, 6, H) + box(44, 0, 0, 50, 6, H), printer["bed"])
+        mesh = centered(box(0, 0, 0, 6, 6, H) + box(44, 0, 0, 50, 6, H))
         sections = [{"label": f"{fmt(v)} mm", "value": v,
                      "where": f"z {fmt(i * S)}–{fmt((i + 1) * S)} mm"} for i, v in enumerate(lens)]
         return Plan(f"Retraction pillars ({len(lens)} sections)", f"retraction-{len(lens)}.stl", mesh,
@@ -299,7 +321,7 @@ class PressureAdvance(Benchmark):
     def plan(self, p, printer, nozzle, filament):
         ks = sweep(p["start"], p["end"], p["step"], 20)
         H, S = len(ks) * self.SECTION, self.SECTION
-        mesh = center_on(box(0, 0, 0, 60, 60, H), printer["bed"])
+        mesh = centered(box(0, 0, 0, 60, 60, H))
         sections = [{"label": f"K {fmt(k)}", "value": k,
                      "where": f"z {fmt(i * S)}–{fmt((i + 1) * S)} mm"} for i, k in enumerate(ks)]
         return Plan(f"Pressure advance tower ({len(ks)} sections)", f"pa-tower-{len(ks)}.stl", mesh,
@@ -328,10 +350,7 @@ class Flow(Benchmark):
         for i in range(len(vals)):
             mesh += box(i * (P + G), 0, 0, i * (P + G) + P, P, 3)
         mesh += box(P / 2 - 1.5, -3, 0, P / 2 + 1.5, 0.0, 1.2)  # tab on pad 1 (touches only its front face)
-        width = len(vals) * (P + G) - G
-        if width > printer["bed"]["x"] - 20:
-            raise BenchmarkError(f"{len(vals)} pads don't fit on the bed; use fewer values")
-        mesh = center_on(mesh, printer["bed"])
+        mesh = centered(mesh)
         sections = [{"label": f"{v:+g} %", "value": v, "where": f"pad {i + 1} from the left"}
                     for i, v in enumerate(vals)]
         return Plan(f"Flow pads ({len(vals)} pads)", f"flow-pads-{len(vals)}.stl", mesh,
@@ -347,7 +366,7 @@ class Cube(Benchmark):
                    "Z 20.02'). More than ±0.1 mm points at steps/mm, belts or flow.")
 
     def plan(self, p, printer, nozzle, filament):
-        return Plan("20 mm calibration cube", "cube-20mm.stl", center_on(box(0, 0, 0, 20, 20, 20), printer["bed"]),
+        return Plan("20 mm calibration cube", "cube-20mm.stl", centered(box(0, 0, 0, 20, 20, 20)),
                     {}, [])
 
 
@@ -375,7 +394,7 @@ class Tolerance(Benchmark):
             mesh += box(x + 8 - peg / 2, 24, 0, x + 8 + peg / 2, 24 + peg, h)
             sections.append({"label": f"{fmt(c)} mm", "value": c, "where": f"peg {i + 1} ({fmt(h)} mm tall)"})
         return Plan(f"Fit tolerance gauge ({len(cl)} pegs)", f"tolerance-{len(cl)}.stl",
-                    center_on(mesh, printer["bed"]), {}, sections)
+                    centered(mesh), {}, sections)
 
 
 BENCHMARKS: dict[str, Benchmark] = {b.key: b for b in (FirstLayer(), TempTower(), Flow(), PressureAdvance(),
@@ -403,6 +422,7 @@ def make_plan(key: str, params: dict | None, printer: dict, nozzle: str, filamen
 Z_RE = re.compile(r"^;Z:([-\d.]+)")
 E_RE = re.compile(r"\bE(-?[\d.]+)")
 X_RE = re.compile(r"\bX(-?[\d.]+)")
+Y_RE = re.compile(r"\bY(-?[\d.]+)")
 
 
 def _section(z: float, height: float, n: int) -> int:
@@ -478,37 +498,43 @@ def _post_retract(lines, post):
 
 
 def _post_flow(lines, post):
+    """Scale extrusion per pad. The pads run along the model's X axis, turned by the plate's `angle`: a move belongs
+    to the pad its midpoint falls in, measured along that direction from the first pad's edge."""
     values, pitch = post["values"], post["pad"] + post["gap"]
-    xs, layers, last = [], False, None
-    for ln in lines:  # extent of the pads: both ends of every extruding XY move after the first layer change
-        if Z_RE.match(ln):
-            layers = True
-        code = ln.split(";", 1)[0]
-        if not code.startswith(("G1 ", "G0 ")):
-            continue
-        mx, e = X_RE.search(code), E_RE.search(code)
-        nx = float(mx.group(1)) if mx else last
-        if layers and e and float(e.group(1)) > 0 and nx is not None:
-            xs += [nx] + ([last] if last is not None else [])
-        last = nx
-    if not xs:
+    a = math.radians(post.get("angle") or 0)
+    ux, uy = math.cos(a), math.sin(a)
+
+    def moves():  # (line, code, start, end, extruding) for G1/G0 moves after the first layer change
+        layers, x, y = False, None, None
+        for ln in lines:
+            if Z_RE.match(ln):
+                layers = True
+            code = ln.split(";", 1)[0].rstrip()
+            if not code.startswith(("G1 ", "G0 ")):
+                yield ln, None, None, None, False
+                continue
+            mx, my, e = X_RE.search(code), Y_RE.search(code), E_RE.search(code)
+            nx = float(mx.group(1)) if mx else x
+            ny = float(my.group(1)) if my else y
+            start = (x, y) if x is not None and y is not None else None
+            end = (nx, ny) if nx is not None and ny is not None else None
+            ext = layers and bool(e) and float(e.group(1)) > 0 and bool(mx or my) and start is not None
+            yield ln, code, start, end, ext
+            x, y = nx, ny
+
+    proj = [p[0] * ux + p[1] * uy for _, _, s, t, ext in moves() if ext for p in (s, t)]
+    if not proj:
         return lines, 0
-    x0 = min(xs)
-    out, done, layers, x = [], 0, False, x0
-    for ln in lines:
-        if Z_RE.match(ln):
-            layers = True
-        code = ln.split(";", 1)[0].rstrip()
-        if layers and code.startswith("G1 "):
-            mx = X_RE.search(code)
-            px = float(mx.group(1)) if mx else x
-            e = E_RE.search(code)
-            if e and float(e.group(1)) > 0 and (mx or "Y" in code):
-                pad = min(max(int(((px + x) / 2 - x0 + post["gap"] / 2) // pitch), 0), len(values) - 1)
-                k = 1 + values[pad] / 100
-                if k != 1:
-                    ln = E_RE.sub(f"E{float(e.group(1)) * k:.5f}", code, count=1)
-                    done += 1
-            x = px
+    s0 = min(proj)
+    out, done = [], 0
+    for ln, code, s, t, ext in moves():
+        if ext and code.startswith("G1 "):
+            mid = ((s[0] + t[0]) / 2) * ux + ((s[1] + t[1]) / 2) * uy
+            pad = min(max(int((mid - s0 + post["gap"] / 2) // pitch), 0), len(values) - 1)
+            k = 1 + values[pad] / 100
+            if k != 1:
+                e = E_RE.search(code)
+                ln = E_RE.sub(f"E{float(e.group(1)) * k:.5f}", code, count=1)
+                done += 1
         out.append(ln)
     return out, done

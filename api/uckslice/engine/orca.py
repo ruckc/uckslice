@@ -1,7 +1,10 @@
 """OrcaSlicer CLI adapter. See https://www.orcaslicer.com/wiki/cli/cli_mode
 
 Invocation: [xvfb-run -a] ORCA_BIN --load-settings "machine.json;process.json"
-            --load-filaments filament.json --slice 0 --outputdir DIR model
+            --load-filaments filament.json --slice 0 [--arrange 0 --orient 0] --outputdir DIR model
+
+Without --arrange 0 the CLI arranges every model (centers it on the bed, possibly turned): right for a file sliced as
+uploaded, wrong for one the plate (or a calibration run) has placed, so placed models keep their position.
 """
 import json
 import subprocess
@@ -20,9 +23,11 @@ class OrcaAdapter(EngineAdapter):
         self.xvfb = xvfb
         self.timeout = timeout
 
-    def build_command(self, machine: Path, process: Path, filament: Path, model: Path, outdir: Path) -> list[str]:
+    def build_command(self, machine: Path, process: Path, filament: Path, model: Path, outdir: Path,
+                      keep_position: bool = False) -> list[str]:
         cmd = [self.bin, "--load-settings", f"{machine};{process}", "--load-filaments", str(filament),
-               "--slice", "0", "--outputdir", str(outdir), str(model)]
+               "--slice", "0", *(["--arrange", "0", "--orient", "0"] if keep_position else []),
+               "--outputdir", str(outdir), str(model)]
         if self.xvfb:
             cmd = ["xvfb-run", "-a"] + cmd
         return cmd
@@ -39,7 +44,7 @@ class OrcaAdapter(EngineAdapter):
                 files[n] = td / f"{n}.json"
                 files[n].write_text(json.dumps(d))
             cmd = self.build_command(files["machine"], files["process"], files["filament"],
-                                     req.model_path, req.output_dir)
+                                     req.model_path, req.output_dir, req.keep_position)
             try:
                 proc = subprocess.run(cmd, capture_output=True, text=True, timeout=self.timeout)
             except (OSError, subprocess.TimeoutExpired) as e:

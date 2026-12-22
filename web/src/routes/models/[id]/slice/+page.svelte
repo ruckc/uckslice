@@ -109,7 +109,8 @@
 					printer,
 					nozzle: String(nozzle),
 					filament: filament.toLowerCase(),
-					params: p
+					params: p,
+					placement: plate?.placement() ?? undefined
 				});
 				toasts.success(`Calibration run ${j.id} queued`);
 				await goto(`/jobs/${j.id}`);
@@ -123,7 +124,8 @@
 				brickLayers,
 				overrides: $state.snapshot(overrides),
 				derivedProfile,
-				modelId: model.id
+				modelId: model.id,
+				placed: upload !== file
 			});
 			job = r.data;
 			toasts.success(`Job ${r.data.id} queued${r.source === 'mock' ? ' (mock)' : ''}`);
@@ -237,7 +239,7 @@
 					<p class="note">Send queues the file on hold in uckprint; it never starts the print.</p>
 				{/if}
 			</form>
-			<PlateView bind:this={plate} {file} {bed} />
+			<PlateView bind:this={plate} {file} {bed} lockTilt={!!model?.benchmark} />
 		</div>
 	{/if}
 </Page>

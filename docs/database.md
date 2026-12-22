@@ -62,6 +62,11 @@ which value) and the G-code edit that was applied. `prints.pick` is the value of
 `models.benchmark` names the benchmark a catalog model is (the seeded models in the Calibration folder, and every model a
 run generated); the slicer then offers the sweep instead of custom settings.
 
+## Placed jobs (0007)
+
+`jobs.placed`: the model is already where it should print (the plate's arrangement, or a calibration run), so the
+slicer keeps its position and orientation instead of arranging it.
+
 ## Tests
 
 `pytest` needs a real Postgres. Set `UCKSLICE_TEST_DATABASE_URL` (admin URL, e.g.
