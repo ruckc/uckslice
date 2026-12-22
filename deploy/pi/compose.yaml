@@ -9,7 +9,6 @@ services:
     profiles:
       - ender5
       - a350
-      - uckslice
     command: ["--config", "/etc/rprox/rprox.toml"]
     configs:
       - source: rprox
@@ -55,85 +54,13 @@ services:
       # - CAMERA_V4L2_OPTIONS=-r 1280x720 -f 15 -m MJPEG
     networks:
       - octoprint
-  postgres:
-    image: postgres:19-alpine
-    container_name: uckslice-postgres
-    restart: unless-stopped
-    profiles:
-      - uckslice
-    environment:
-      - POSTGRES_USER=uckslice
-      - POSTGRES_DB=uckslice
-      - POSTGRES_PASSWORD=${UCKSLICE_PG_PASSWORD:?set in /home/ruckc/.env}
-    volumes:
-      - uckslice-pg:/var/lib/postgresql   # PG18+ images keep PGDATA in /var/lib/postgresql/<major>/docker
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U uckslice -d uckslice"]
-      interval: 5s
-      timeout: 5s
-      retries: 10
-    networks:
-      - uckslice  # internal only; not published, not on octoprint/public
-  uckslice-api:
-    image: ghcr.io/ruckc/uckslice-api:latest
-    container_name: uckslice-api
-    restart: unless-stopped
-    profiles:
-      - uckslice
-    environment:
-      # Authentication is mandatory: the api refuses to start without these (docs/auth.md).
-      UCKSLICE_PUBLIC_URL: ${UCKSLICE_PUBLIC_URL:?set UCKSLICE_PUBLIC_URL (https://...)}
-      UCKSLICE_SESSION_SECRET: ${UCKSLICE_SESSION_SECRET:?set UCKSLICE_SESSION_SECRET (32+ random chars)}
-      UCKSLICE_OIDC_PROVIDERS: ${UCKSLICE_OIDC_PROVIDERS:-google}
-      UCKSLICE_OIDC_GOOGLE_CLIENT_ID: ${UCKSLICE_OIDC_GOOGLE_CLIENT_ID:?set the Google OAuth client id}
-      UCKSLICE_OIDC_GOOGLE_CLIENT_SECRET: ${UCKSLICE_OIDC_GOOGLE_CLIENT_SECRET:?set the Google OAuth client secret}
-      UCKSLICE_OIDC_GOOGLE_ALLOWED_EMAILS: ${UCKSLICE_OIDC_GOOGLE_ALLOWED_EMAILS:-}
-      UCKSLICE_OIDC_GOOGLE_ALLOWED_DOMAINS: ${UCKSLICE_OIDC_GOOGLE_ALLOWED_DOMAINS:-}
-      UCKSLICE_DATABASE_URL: postgresql://uckslice:${UCKSLICE_PG_PASSWORD:?set in /home/ruckc/.env}@postgres:5432/uckslice
-    depends_on:
-      postgres:
-        condition: service_healthy
-    volumes:
-      - uckslice-data:/data
-    networks:
-      - uckslice
-      - octoprint  # reach http://ender5 and http://a350 directly
-  uckslice-web:
-    image: ghcr.io/ruckc/uckslice-web:latest
-    container_name: uckslice-web
-    restart: unless-stopped
-    profiles:
-      - uckslice
-    environment:
-      - BODY_SIZE_LIMIT=200M
-    networks:
-      - uckslice
-  uckslice:
-    # nginx front: / -> web, /api -> api. rprox routes "/" here.
-    image: nginx:alpine
-    container_name: uckslice
-    restart: unless-stopped
-    profiles:
-      - uckslice
-    configs:
-      - source: uckslice-nginx
-        target: /etc/nginx/conf.d/default.conf
-    depends_on:
-      - uckslice-api
-      - uckslice-web
-    networks:
-      - uckslice
-      - octoprint
 volumes:
   ender5:
   a350:
-  uckslice-data:
-  uckslice-pg:
 
 networks:
   public:
   octoprint:
-  uckslice:
 
 configs:
   rprox:
@@ -165,38 +92,3 @@ configs:
 
       [routes.headers.request_set]
       X-Script-Name = "/a350"
-
-      # uckslice at the root path. Longest-prefix wins, so /ender5 and /a350 still match first.
-      [[routes]]
-      name = "uckslice"
-      path = "/"
-      strip_prefix = false
-      preserve_host = true
-      upstream = "http://uckslice:80"
-
-  uckslice-nginx:
-    content: |
-      server {
-        listen 80;
-        client_max_body_size 200m;
-        # Forward the original scheme/host (rprox terminates TLS). The api builds redirect URIs from
-        # UCKSLICE_PUBLIC_URL, not from these headers, but they keep logs and proxies honest.
-        proxy_set_header Host $$host;
-        proxy_set_header X-Forwarded-Host $$host;
-        proxy_set_header X-Forwarded-Proto $$http_x_forwarded_proto;
-        proxy_set_header X-Forwarded-For $$proxy_add_x_forwarded_for;
-        location /api/ { proxy_pass http://uckslice-api:8000; proxy_read_timeout 600s; }
-        # Login (/auth/*), MCP OAuth endpoints and discovery metadata are served by the api.
-        location /auth/ { proxy_pass http://uckslice-api:8000; }
-        location ~ ^/(authorize|token|register|revoke)$ { proxy_pass http://uckslice-api:8000; }
-        location /.well-known/ { proxy_pass http://uckslice-api:8000; }
-        # MCP (Streamable HTTP; OAuth/bearer auth in the api). No buffering so SSE streams work.
-        location /mcp {
-          proxy_pass http://uckslice-api:8000;
-          proxy_http_version 1.1;
-          proxy_buffering off;
-          proxy_cache off;
-          proxy_read_timeout 3600s;
-        }
-        location / { proxy_pass http://uckslice-web:3000; }
-      }

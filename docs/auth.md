@@ -125,11 +125,11 @@ Clients that only support dynamic client registration are not supported; use a s
 
 ## Reverse proxy
 
-`deploy/pi/compose.yaml` forwards `Host`, `X-Forwarded-Host/Proto/For` and routes `/auth/`, `/authorize`, `/token`,
-`/register`, `/revoke`, `/.well-known/` and `/mcp` to the api. TLS must terminate in front (Google requires an https
+The nginx front (`deploy/k8s/base/nginx-default.conf`) forwards `Host`, `X-Forwarded-Host/Proto/For` and routes `/auth/`, `/authorize`, `/token`,
+`/register`, `/revoke`, `/.well-known/` and `/mcp` to the api. TLS terminates at the enzarb Exposure (Google requires an https
 redirect URI). The api builds redirect URIs from `UCKSLICE_PUBLIC_URL`, never from request headers, and runs uvicorn with
-`--proxy-headers`. Set `UCKSLICE_PUBLIC_URL`, `UCKSLICE_SESSION_SECRET` and the provider variables in the compose
-project's `.env` (the compose file fails with a message when they are missing).
+`--proxy-headers`. Set `UCKSLICE_PUBLIC_URL` and the providers in ConfigMap `uckslice-config`, and `UCKSLICE_SESSION_SECRET` and the
+provider credentials in Secret `uckslice-secrets` (the api refuses to start when they are missing).
 
 ## Storage
 

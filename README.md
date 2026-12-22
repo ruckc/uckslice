@@ -12,37 +12,36 @@ to their OctoPrint servers (upload and select, never auto-start).
 
 ```mermaid
 flowchart LR
-  user([Browser])
-  subgraph pi["Raspberry Pi 192.168.23.78 (arm64, Docker)"]
-    rprox["rprox reverse proxy :80<br/>longest-prefix routing"]
-    subgraph uck["uckslice (compose project)"]
-      front["uckslice (nginx)<br/>/ to web, /api to api"]
-      web["web<br/>SvelteKit 3 + truss-ui<br/>plate view, G-code preview,<br/>profile editor, job queue"]
-      api["api (FastAPI)<br/>job queue, profile compose,<br/>encrypted OctoPrint keys"]
-      orca["OrcaSlicer CLI (PR 8181)<br/>staggered_perimeters = brick layers"]
-      data[("/data volume<br/>SQLite, jobs, G-code,<br/>profile overrides")]
-      profiles[["profiles/<br/>printer x nozzle x filament<br/>+ brick overlay"]]
-    end
-    subgraph octo["existing OctoPrint stack"]
-      e5["ender5 OctoPrint"]
-      a350["a350 OctoPrint"]
-    end
+  user([Browser / MCP client])
+  subgraph enz["enzarb environment uckslice (namespace env-uckslice, gVisor, PSA restricted)"]
+    exp["Exposure slice<br/>https://slice.ruck.io (Let's Encrypt)"]
+    front["uckslice-front (nginx)<br/>/ to web, /api /auth /mcp to api"]
+    web["uckslice-web<br/>SvelteKit 3 + truss-ui<br/>plate view, G-code preview,<br/>profile editor, job queue"]
+    api["uckslice-api (FastAPI)<br/>job queue, profile compose,<br/>encrypted OctoPrint keys"]
+    orca["OrcaSlicer CLI (PR 8181)<br/>staggered_perimeters = brick layers"]
+    data[("/data PVC<br/>jobs, G-code,<br/>profile overrides")]
+    pg[("pgop Postgres 19<br/>uckslice-pg")]
+    profiles[["profiles/<br/>printer x nozzle x filament<br/>+ brick overlay"]]
+  end
+  subgraph pi["Raspberry Pi 192.168.23.78 (Docker)"]
+    rprox["rprox reverse proxy :80"]
+    e5["ender5 OctoPrint"]
+    a350["a350 OctoPrint"]
   end
   ender["Ender 5"]
   snap["Snapmaker A350"]
 
-  user -->|"/ (uckslice)"| rprox
-  user -.->|"/ender5, /a350 (links in the UI nav)"| rprox
-  rprox -->|"/"| front
-  rprox -->|"/ender5"| e5
-  rprox -->|"/a350"| a350
+  user --> exp --> front
+  user -.->|"printer links (public_url)"| rprox
   front --> web
-  front -->|"/api"| api
+  front -->|"/api, /auth, /mcp"| api
   api --> orca
   api --- data
+  api --- pg
   api --- profiles
-  api ==>|"POST /api/files/local<br/>select=true, print=false<br/>X-Api-Key per printer"| e5
-  api ==>|"same"| a350
+  api ==>|"http://192.168.23.78/ender5, /a350<br/>POST /api/files/local, select=true, print=false<br/>X-Api-Key per printer"| rprox
+  rprox --> e5
+  rprox --> a350
   e5 --- ender
   a350 --- snap
 ```
@@ -63,33 +62,25 @@ The UI nav links to both OctoPrint instances.
 | `api/` | FastAPI backend, Orca engine adapter, OctoPrint client, tests |
 | `profiles/` | Layered printer, nozzle and filament profiles; `compose.py`, `validate.py` |
 | `engine/orca/` | Multi-stage Dockerfile that builds OrcaSlicer with brick layers; test slice script |
-| `deploy/pi/` | Copy of the Pi compose file (source of truth is `/home/ruckc/compose.yaml`) |
+| `deploy/k8s/` | Kustomize manifests for enzarb (base, `db-external` and `db-statefulset` overlays), pgop and Exposure |
+| `front/` | nginx front image (nginx-unprivileged mainline plus Alpine security updates) |
+| `deploy/pi/` | Copy of the Pi compose file (rprox and OctoPrint only; source of truth is `/home/ruckc/compose.yaml`) |
 | `.github/workflows/` | `orca-engine` (rebuilt only when the Orca pin changes) and `app-images` |
 
 ## Images
 
-Built by GitHub Actions, multi-arch (amd64 and arm64), published publicly to ghcr.io:
-`ghcr.io/ruckc/uckslice-orca` (engine, built natively per architecture),
-`ghcr.io/ruckc/uckslice-api` (on top of the engine image) and `ghcr.io/ruckc/uckslice-web`.
+The Orca engine `ghcr.io/ruckc/uckslice-orca` is built by GitHub Actions (`orca-engine.yml`, amd64 and arm64, public).
+The app images `enzarb.io/uckslice-api` (on top of the engine image), `enzarb.io/uckslice-web` and
+`enzarb.io/uckslice-front` are built by `app-images.yml` on the enzarb runner, tagged with the commit sha.
 
-## Deploy (Pi, root path behind rprox)
+## Deploy (enzarb)
 
-uckslice is part of the Pi's single compose project (`/home/ruckc/compose.yaml`, project `ruckc`;
-a copy is kept in `deploy/pi/compose.yaml`) next to `rprox`, `ender5` and `a350`. The `uckslice`
-profile adds `uckslice-api`, `uckslice-web` and an nginx front named `uckslice`; `rprox` routes
-`/` to it (longest-prefix, so `/ender5` and `/a350` still win). The API reaches OctoPrint
-directly at `http://ender5` and `http://a350` on the `octoprint` network.
-
-```sh
-P="--profile ender5 --profile a350 --profile uckslice"
-docker compose $P pull uckslice-api uckslice-web
-docker compose $P up -d uckslice-api uckslice-web uckslice
-# rprox config changes need an explicit recreate (and --no-build, its pull_policy is build):
-docker compose $P up -d --no-build --force-recreate --no-deps reverse-proxy
-```
+uckslice runs in the enzarb environment `uckslice` (namespace `env-uckslice`) at https://slice.ruck.io; see
+[docs/deploy-enzarb.md](docs/deploy-enzarb.md) and [docs/deploy-from-sandbox.md](docs/deploy-from-sandbox.md). The Pi only runs
+rprox and the two OctoPrint instances; the api reaches them at `http://192.168.23.78/ender5` and `/a350`.
 
 **Authentication is mandatory** and the api will not start without it: set `UCKSLICE_PUBLIC_URL` (https, a public
-domain name), `UCKSLICE_SESSION_SECRET` and at least one OIDC provider (Google first) in the compose `.env`; see
+domain name), `UCKSLICE_SESSION_SECRET` and at least one OIDC provider (Google first) in Secret `uckslice-secrets` and ConfigMap `uckslice-config`; see
 [docs/auth.md](docs/auth.md). Then open `UCKSLICE_PUBLIC_URL`, sign in, and set each printer's OctoPrint API key
 (`PUT /api/printers/{id}`); keys are stored encrypted.
 
@@ -112,6 +103,6 @@ option is off by default.
 ## Status
 
 Verified: the full API slice (upload, brick layers on, G-code out) in Docker on amd64, and
-multi-arch image builds. Not yet verified: deployment on the Pi, uploads to a real OctoPrint,
+multi-arch image builds. Deployed on enzarb (slice test under gVisor, health, auth checks). Not yet verified: uploads to a real OctoPrint,
 the A350 profile, nozzles other than 0.4, and any real print. The Ender 5 probe offset in
 firmware is still a placeholder. Work is tracked in GitHub issues.

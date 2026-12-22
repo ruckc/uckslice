@@ -44,17 +44,18 @@ background upload to OctoPrint (#29). `sent` stays true once an upload succeeded
 
 ## Deploy and backups
 
-`deploy/pi/compose.yaml` runs `postgres` (profile `uckslice`, volume `uckslice-pg`, internal `uckslice` network only).
-Set `UCKSLICE_PG_PASSWORD` in `/home/ruckc/.env`.
+Production uses the pgop Cluster `uckslice-pg` in `env-uckslice` (`deploy/k8s/pgop/uckslice-pg.yaml`, PostgreSQL 19, TLS).
+The app's URL is in Secret `uckslice-secrets` (`UCKSLICE_DATABASE_URL`). Back up with pgop `Backup` resources, or
+with `pg_dump` from a pod that can reach `uckslice-pg.env-uckslice.svc:5432`:
 
 ```
 # backup (custom format, compressed)
-docker exec uckslice-postgres pg_dump -U uckslice -Fc uckslice > uckslice-$(date +%F).dump
+pg_dump -Fc "$UCKSLICE_DATABASE_URL" > uckslice-$(date +%F).dump
 # restore into an empty database
-docker exec -i uckslice-postgres pg_restore -U uckslice -d uckslice --clean --if-exists < uckslice-2026-01-01.dump
+pg_restore -d "$UCKSLICE_DATABASE_URL" --clean --if-exists uckslice-2026-01-01.dump
 ```
 
-Job files and generated G-code live in the `uckslice-data` volume, not the database; back both up.
+Job files and generated G-code live in the `uckslice-data` PVC (`/data`), not the database; back both up.
 
 ## End-to-end check with auth on
 

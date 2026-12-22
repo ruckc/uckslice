@@ -95,10 +95,11 @@ deploy: from that sandbox you deploy with `kubectl`.
    cutover is done). Log in, slice the 20 mm cube, set each printer's API key (`PUT /api/printers/{id}`), check
    `/api/printers/{id}/status` works, and connect an MCP client to `https://slice.ruck.io/mcp` (it identifies itself with a
    CIMD URL; no registration).
-10. **Retire the Pi copy.** Only after step 9: on the Pi stop and remove the uckslice services
-    (`docker compose --profile uckslice down`), then delete the `uckslice` profile services, the `uckslice-data` volume
-    (after a final backup), the `uckslice-nginx` config and the `uckslice` route in rprox from `deploy/pi/compose.yaml`.
-    Back up `~/compose.yaml` first. **Keep** `reverse-proxy` (rprox), `ender5`, `a350`.
+10. **Retire the Pi copy.** Done in the repo: `deploy/pi/compose.yaml` no longer has the `uckslice` profile services,
+    the `uckslice-data`/`uckslice-pg` volumes, the `uckslice` network, the `uckslice-nginx` config or rprox's `/` route.
+    On the Pi (owner): back up `~/compose.yaml`, run `docker compose --profile uckslice down`, copy the new file over
+    `~/compose.yaml`, recreate rprox (`docker compose --profile ender5 --profile a350 up -d --no-build --force-recreate
+    --no-deps reverse-proxy`), then remove the old volumes. **Keep** `reverse-proxy` (rprox), `ender5`, `a350`.
 
 ## Behaviour to know about
 
