@@ -1,6 +1,3 @@
-          # always the current Node.js LTS: the major of node:lts picks the build and distroless runtime images
-          NODE_MAJOR=$(docker run --rm --pull always node:lts-alpine node -p 'process.versions.node.split(".")[0]')
-          echo "Node.js LTS major: $NODE_MAJOR"
 name: app-images
 # Builds on the enzarb runner (amd64 only) and pushes to the enzarb registry. No login step: a docker push from an
 # enzarb runner to enzarb.io is already authenticated. The base image (Orca engine) still comes from public ghcr.io.
@@ -35,6 +32,9 @@ jobs:
       - name: Build and push web
         run: |
           docker pull enzarb.io/uckslice-web:latest || true
+          # always the current Node.js LTS: the major of node:lts picks the build and distroless runtime images
+          NODE_MAJOR=$(docker run --rm --pull always node:lts-alpine node -p 'process.versions.node.split(".")[0]')
+          echo "Node.js LTS major: $NODE_MAJOR"
           docker build --pull --build-arg NODE_MAJOR=$NODE_MAJOR --cache-from enzarb.io/uckslice-web:latest \
             -t enzarb.io/uckslice-web:${{ github.sha }} -t enzarb.io/uckslice-web:latest web
           docker push enzarb.io/uckslice-web:${{ github.sha }}
