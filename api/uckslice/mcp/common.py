@@ -2,8 +2,6 @@
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp_types import ToolAnnotations
 
-from ..octoprint_control import OctoPrintControl
-
 
 class Deps:
     """Late-bound access to the FastAPI app state (db, box, printers... exist only after lifespan start)."""
@@ -29,16 +27,6 @@ def require_confirm(confirm: bool, what: str) -> None:
                         f"explicit approval, then call again with confirm=true.")
 
 
-def printer_conn(st, pid: str) -> tuple[str, str]:
+def known_printer(st, pid: str) -> None:
     if pid not in st.printers:
         raise ToolError(f"unknown printer {pid!r}; known: {sorted(st.printers)}")
-    cfg = st.db.one("SELECT * FROM printer_cfg WHERE id=?", (pid,)) or {}
-    url = cfg.get("octoprint_url") or st.printers[pid].get("octoprint_url")
-    if not cfg.get("api_key_enc") or not url:
-        raise ToolError(f"printer {pid!r} has no OctoPrint URL/API key configured")
-    return url, st.box.decrypt(cfg["api_key_enc"])
-
-
-def control_for(st, pid: str) -> OctoPrintControl:
-    url, key = printer_conn(st, pid)
-    return OctoPrintControl(url, key)

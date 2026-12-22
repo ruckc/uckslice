@@ -9,7 +9,8 @@ from mcp.server.mcpserver.exceptions import ToolError
 
 from .. import readiness
 from ..send_queue import SendError
-from .common import Deps, ann, printer_conn
+from ..auth.mcp_scopes import current_principal
+from .common import Deps, ann
 
 MAX_MODEL_BYTES = 200 * 1024 * 1024
 SEND_WAIT_SECONDS = 60  # how long send_job_to_printer waits for the background upload
@@ -113,16 +114,14 @@ def gcode_preview(path: Path) -> dict:
 
 def register(mcp, deps: Deps) -> None:
     @mcp.tool(title="List printers", annotations=ann("List printers", read_only=True, idempotent=True))
-    def list_printers() -> list[dict]:
-        """List configured printers (id, name, bed size, nozzles, API key set, and readiness: needs_reset|ready with the
+    async def list_printers() -> list[dict]:
+        """List configured printers (id, name, bed size, nozzles, and readiness from uckprint: needs_reset|ready with the
         human-declared loaded filament and nozzle)."""
         st = deps.st
         out = []
         for pid, p in st.printers.items():
-            cfg = st.db.one("SELECT * FROM printer_cfg WHERE id=?", (pid,)) or {}
             out.append({"id": pid, "name": p["name"], "bed": p["bed"], "nozzles": p.get("nozzles", []),
-                        "public_path": p.get("public_path"), "has_api_key": bool(cfg.get("api_key_enc")),
-                        "readiness": readiness.get_readiness(pid, st.db)})
+                        "readiness": await asyncio.to_thread(readiness.get_readiness, pid, st.uckprint)})
         return out
 
     @mcp.tool(title="List profiles", annotations=ann("List slicing profiles", read_only=True, idempotent=True))
@@ -209,11 +208,11 @@ def register(mcp, deps: Deps) -> None:
                 "gcode_url": f"/api/jobs/{job_id}/gcode", **gcode_preview(Path(j["gcode_path"]))}
 
     @mcp.tool(title="Send job to printer",
-              annotations=ann("Send job G-code to printer (upload + select only)", destructive=False,
+              annotations=ann("Send job G-code to printer (queued on hold, never started)", destructive=False,
                               idempotent=True, open_world=True))
     async def send_job_to_printer(job_id: int, printer: str | None = None) -> dict:
-        """Upload a finished job's G-code to a printer's OctoPrint and SELECT it. This NEVER starts a print;
-        use start_print (which needs confirm) for that. printer defaults to the job's own printer.
+        """Upload a finished job's G-code to uckprint as a HELD job in the printer's queue. This NEVER starts a
+        print; use start_print (which needs confirm) for that. Each call makes a new uckprint job. printer defaults to the job's own printer.
         The upload runs in the background; this waits up to about 60 s and returns send_status
         (sent | failed | sending/queued if still running; check get_job's send_status later)."""
         st = deps.st
@@ -224,20 +223,21 @@ def register(mcp, deps: Deps) -> None:
         if pid not in st.printers:
             raise ToolError(f"unknown printer {pid!r}; known: {sorted(st.printers)}")
         try:
-            st.sender.enqueue(job_id, pid)
+            st.sender.enqueue(job_id, pid, current_principal()[0])
         except SendError as e:
             raise ToolError(e.message)
         loop = asyncio.get_running_loop()
         deadline = loop.time() + SEND_WAIT_SECONDS
         while True:
-            row = st.db.one("SELECT send_status, send_error FROM jobs WHERE id=?", (job_id,)) or {}
+            row = st.db.one("SELECT send_status, send_error, uckprint_job_id FROM jobs WHERE id=?", (job_id,)) or {}
             if row.get("send_status") not in ("queued", "sending") or loop.time() >= deadline:
                 break
             await asyncio.sleep(0.25)
         status = row.get("send_status")
         out = {"job_id": job_id, "printer": pid, "file": Path(j["model_name"]).stem + ".gcode",
                "send_status": status, "send_error": row.get("send_error"),
-               "uploaded": status == "sent", "selected": status == "sent", "printing": False}
+               "uploaded": status == "sent", "held": status == "sent", "uckprint_job_id": row.get("uckprint_job_id"),
+               "printing": False}
         if status in ("queued", "sending"):
             out["note"] = "upload still running in the background; poll get_job for send_status"
         return out

@@ -1,7 +1,7 @@
 # MCP server
 
 The api exposes an MCP server (Streamable HTTP) at `/mcp` (the enzarb Exposure routes `/mcp` to the api).
-It uses the same job, profile and OctoPrint code paths as the REST API. Implemented in `api/uckslice/mcp/`.
+It uses the same job, profile and uckprint code paths as the REST API. Implemented in `api/uckslice/mcp/`.
 Requires `mcp>=2,<3` (the v2 SDK: `MCPServer`, formerly FastMCP). DNS-rebinding host checks are disabled because the
 endpoint sits behind a proxy and requires a bearer token.
 
@@ -19,20 +19,20 @@ All slicing options are explicit parameters (no defaults) so results never depen
 
 | Tool | readOnly | destructive | idempotent | openWorld | Notes |
 |---|---|---|---|---|---|
-| `list_printers` | yes | no | yes | no | ids, bed, nozzles, key configured, readiness |
+| `list_printers` | yes | no | yes | no | ids, bed, nozzles, readiness (from uckprint) |
 | `list_profiles` | yes | no | yes | no | printers, nozzles, filaments, fragments, derived (empty until supported) |
 | `upload_model` | no | no | yes | no | base64 + filename -> `model_ref` |
 | `submit_slice_job` | no | no | no | no | `printer, nozzle, filament, brick_layers` + `model_ref` or `model_base64`+`model_filename` |
 | `get_job` | yes | no | yes | no | status, options, error, optional log |
 | `list_jobs` | yes | no | yes | no | newest first |
 | `get_gcode_preview` | yes | no | yes | no | layer count, per-feature extrusion stats, bounding box, time/filament estimates, `gcode_url` (`/api/jobs/{id}/gcode`) |
-| `send_job_to_printer` | no | no | yes | yes | uploads + selects in OctoPrint; never prints |
-| `start_print` | no | **yes** | no | yes | `printer, job_id, confirm=true`; gated by readiness (below) |
-| `get_printer_status` | yes | no | yes | yes | state, temps, progress, current job, readiness |
+| `send_job_to_printer` | no | no | yes | yes | queues the G-code in uckprint on hold (`hold=true`); never prints; returns `uckprint_job_id` |
+| `start_print` | no | **yes** | no | yes | `printer, job_id, confirm=true`; releases the held uckprint job with `require_ready` (below) |
+| `get_printer_status` | yes | no | yes | yes | uckprint connection and state, temps, progress, current job, queue, readiness |
 | `request_operator_action` | no | no | no | yes | `printer, action (clear_bed/change_filament/change_nozzle/other), message`; records a request + notifies a human |
 
 `start_print` returns an error unless `confirm` is exactly `true`; clients should only set it after the user approves.
-It also refuses if the job is not done, was sliced for another printer, or the printer is not operational or busy.
+It also refuses if the job was not sent yet or was sent to another printer.
 `model_ref` values resolve only inside `<data_dir>/models/` (path traversal is rejected).
 There are deliberately no motion, heater, fan, raw G-code or file-deletion tools.
 
@@ -40,21 +40,17 @@ There are deliberately no motion, heater, fan, raw G-code or file-deletion tools
 
 Per printer, a human declares `needs_reset | ready`, the loaded filament (an id from the profile filament list) and
 nozzle size, via `GET/PUT /api/printers/{id}/readiness` (`{"state":"ready","filament":"pla","nozzle":"0.4"}`).
-No record means `needs_reset`. `start_print` refuses unless the state is `ready` AND the job's filament and nozzle
-equal the declared ones; the error names what is missing or mismatched. There is no override. A successful start
-flips the printer to `needs_reset`. `list_printers` and `get_printer_status` expose readiness.
+uckslice validates the ids and stores the declaration in **uckprint** (`PUT /printers/{id}/readiness`, with the
+signed-in user as `X-Uckprint-Actor`). uckprint enforces the gate: `start_print` sends `PATCH /jobs/{id}`
+`{"hold": false, "require_ready": true}`, and uckprint answers 409 unless the printer is `ready` AND the job's filament
+and nozzle equal the declared ones; the tool error carries uckprint's reason and the operator action to request.
+There is no override. uckprint flips the printer to `needs_reset` when a print starts and ends. `list_printers` and
+`get_printer_status` expose readiness; if uckprint can't be reached readiness reads `needs_reset` with the reason.
 
-When refused, the model calls `request_operator_action`; open requests are listed at `GET /api/operator-requests`
-(marked resolved when the printer is marked ready, or via `POST /api/operator-requests/{id}/resolve`).
-
-Integration hooks (import-safe, `api/uckslice/`):
-- `readiness.mark_needs_reset(printer_id, reason)`, `readiness.mark_ready(printer_id, filament, nozzle)`,
-  `readiness.get_readiness(printer_id)`: for the print-end watcher (call `mark_needs_reset` when a print ends).
-  The app binds the DB at startup (`readiness.bind(db)`).
-- `notify.notify(event, payload)` routes to the push service (see docs/pwa-push.md). `request_operator_action`
-  sends event `operator_action_requested` with `title`, `body`, `url`, `tag`.
-- The app registers `watcher.on_print_end` so every finished/failed/cancelled print calls
-  `readiness.mark_needs_reset`.
+When refused, the model calls `request_operator_action`; open requests stay in uckslice, are listed at
+`GET /api/operator-requests` (marked resolved when the printer is marked ready, or via
+`POST /api/operator-requests/{id}/resolve`) and send a push notification (`notify.notify`, see docs/pwa-push.md).
+See [uckprint.md](uckprint.md) for the whole integration.
 
 ## Client config
 

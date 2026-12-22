@@ -160,12 +160,11 @@ def test_unauthenticated_api_is_401_and_public_paths_open(anon):
 def test_csrf_and_origin(anon, idp):
     login(anon, idp)  # cookie only: no X-Requested-With default
     assert anon.get("/api/printers").status_code == 200  # GET needs no header
-    body = {"api_key": "k"}
-    assert anon.put("/api/printers/ender5", json=body).status_code == 403
-    assert anon.put("/api/printers/ender5", json=body,
-                    headers={**XRW, "Origin": "https://evil.example"}).status_code == 403
-    assert anon.put("/api/printers/ender5", json=body, headers={**XRW, "Origin": PUBLIC_URL}).status_code == 200
-    assert anon.put("/api/printers/ender5", json=body, headers=XRW).status_code == 200
+    url = "/api/operator-requests/999/resolve"  # any cookie-authenticated write
+    assert anon.post(url).status_code == 403
+    assert anon.post(url, headers={**XRW, "Origin": "https://evil.example"}).status_code == 403
+    assert anon.post(url, headers={**XRW, "Origin": PUBLIC_URL}).status_code == 204
+    assert anon.post(url, headers=XRW).status_code == 204
 
 
 def test_push_subscription_records_user(anon, idp):

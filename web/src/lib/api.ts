@@ -177,7 +177,7 @@ export const api = {
 			{ method: 'POST', body }
 		);
 	},
-	/** Uploads and selects the file on OctoPrint. Never starts the print. */
+	/** Queues the file on hold in uckprint. Never starts the print. */
 	sendJob: (id: string) =>
 		call<Job | null>(
 			`/jobs/${encodeURIComponent(id)}/send`,

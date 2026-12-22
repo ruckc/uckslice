@@ -1,15 +1,12 @@
 import json
+import re
 import time
 
-import httpx
 import pytest
 import threading
-import respx
 
-from uckslice.crypto import SecretBox
 from uckslice.engine.base import SliceError, SliceRequest
 from uckslice.engine.orca import OrcaAdapter
-from uckslice.octoprint import upload_gcode
 from uckslice.profiles import ProfileError, ProfileStore, deep_merge
 
 
@@ -48,18 +45,6 @@ def test_orca_failure(settings, tmp_path, monkeypatch):
         OrcaAdapter(settings.orca_bin).slice(SliceRequest(tmp_path / "m.stl", tmp_path / "o", prof))
 
 
-@respx.mock
-def test_octoprint_prefix_and_flags(tmp_path):
-    route = respx.post("http://192.168.23.78/a350/api/files/local").mock(
-        return_value=httpx.Response(201, json={"done": True}))
-    g = tmp_path / "a.gcode"; g.write_text("G28")
-    upload_gcode("http://192.168.23.78/a350/", "KEY", g)
-    req = route.calls.last.request
-    assert req.headers["x-api-key"] == "KEY"
-    body = req.content.decode()
-    assert 'name="select"\r\n\r\ntrue' in body and 'name="print"\r\n\r\nfalse' in body
-
-
 def wait_done(client, jid):
     for _ in range(100):
         j = client.get(f"/api/jobs/{jid}").json()
@@ -85,92 +70,95 @@ def wait_sent(client, jid):
     raise AssertionError("upload never finished")
 
 
-def test_send_is_async_and_blocks_duplicates(client):
+def test_send_is_async_and_blocks_duplicates(client, uckprint):
     jid = make_job(client)
     wait_done(client, jid)
-    client.put("/api/printers/ender5", json={"api_key": "K"})
-    gate = threading.Event()
-
-    def slow(request):
-        gate.wait(10)
-        return httpx.Response(201, json={})
-
-    with respx.mock:
-        route = respx.post("http://ender5/api/files/local").mock(side_effect=slow)
-        t0 = time.monotonic()
-        r = client.post(f"/api/jobs/{jid}/send")
-        assert r.status_code == 202 and time.monotonic() - t0 < 2
-        assert not gate.is_set() and r.json()["send_status"] in ("queued", "sending")
-        for _ in range(100):  # worker picks it up
-            if client.get(f"/api/jobs/{jid}").json()["send_status"] == "sending":
-                break
-            time.sleep(0.05)
-        j = client.get(f"/api/jobs/{jid}").json()
-        assert j["send_status"] == "sending" and j["sent"] is False
-        assert client.post(f"/api/jobs/{jid}/send").status_code == 409
-        assert client.post(f"/api/jobs/{jid}/resend", json={"printer": "ender5"}).status_code == 409
-        assert client.delete(f"/api/jobs/{jid}").status_code == 409
-        # slicing is not blocked by the slow upload
-        j2 = make_job(client)
-        assert wait_done(client, j2)["status"] == "done"
-        gate.set()
-        j = wait_sent(client, jid)
-        assert j["send_status"] == "sent" and j["sent"] is True and j["sent_at"] and route.called
+    uckprint.gate = threading.Event()
+    t0 = time.monotonic()
+    r = client.post(f"/api/jobs/{jid}/send")
+    assert r.status_code == 202 and time.monotonic() - t0 < 2
+    assert r.json()["send_status"] in ("queued", "sending")
+    for _ in range(100):  # worker picks it up
+        if client.get(f"/api/jobs/{jid}").json()["send_status"] == "sending":
+            break
+        time.sleep(0.05)
+    j = client.get(f"/api/jobs/{jid}").json()
+    assert j["send_status"] == "sending" and j["sent"] is False
+    assert client.post(f"/api/jobs/{jid}/send").status_code == 409
+    assert client.post(f"/api/jobs/{jid}/resend", json={"printer": "ender5"}).status_code == 409
+    assert client.delete(f"/api/jobs/{jid}").status_code == 409
+    # slicing is not blocked by the slow upload
+    j2 = make_job(client)
+    assert wait_done(client, j2)["status"] == "done"
+    uckprint.gate.set()
+    j = wait_sent(client, jid)
+    assert j["send_status"] == "sent" and j["sent"] is True and j["sent_at"] and j["uckprint_job_id"] == "j_1"
 
 
-def test_send_requeued_after_restart(client):
+def test_send_requeued_after_restart_reuses_idempotency_key(client, uckprint):
     jid = make_job(client)
     wait_done(client, jid)
-    client.put("/api/printers/ender5", json={"api_key": "K"})
+    assert wait_sent_after(client, jid, lambda: client.post(f"/api/jobs/{jid}/send"))["uckprint_job_id"] == "j_1"
     db = client.app.state.db
-    db.execute("UPDATE jobs SET send_status='sending', send_printer='ender5' WHERE id=?", (jid,))
+    # the pod died after uckprint accepted the upload but before we recorded it
+    db.execute("UPDATE jobs SET send_status='sending', uckprint_job_id=NULL WHERE id=?", (jid,))
     client.app.state.sender.stop()
     from uckslice.send_queue import SendQueue
-    sq = SendQueue(db, client.app.state.box, client.app.state.printers)
-    with respx.mock:
-        respx.post("http://ender5/api/files/local").mock(return_value=httpx.Response(201, json={}))
-        sq.start()
-        try:
-            assert wait_sent(client, jid)["send_status"] == "sent"
-        finally:
-            sq.stop()
+    sq = SendQueue(db, client.app.state.uckprint, client.app.state.printers)
+    sq.start()
+    try:
+        assert wait_sent(client, jid)["uckprint_job_id"] == "j_1"  # same key -> same uckprint job, no duplicate
+    finally:
+        sq.stop()
     client.app.state.sender = sq  # keep lifespan shutdown happy
+    assert len(uckprint.jobs) == 1
+    keys = [u.headers["idempotency-key"] for u in uckprint.uploads]
+    assert len(set(keys)) == 1 and keys[0].startswith(f"uckslice-job-{jid}-")  # the retry reused the key
 
 
-def test_printer_public_url_is_optional(settings):
-    import yaml
+def wait_sent_after(client, jid, action):
+    assert action().status_code == 202
+    return wait_sent(client, jid)
+
+
+def test_printers_listing_has_no_octoprint_fields(client):
+    ps = client.get("/api/printers").json()
+    assert set(ps[0]) == {"id", "name", "bed", "nozzles"}
+    assert client.put("/api/printers/ender5", json={"api_key": "K"}).status_code == 405
+
+
+def test_send_without_uckprint_config_is_refused(settings):
     from fastapi.testclient import TestClient
     from uckslice.main import create_app
-    cfg = yaml.safe_load(settings.printers_file.read_text())
-    cfg["printers"][0]["public_url"] = "http://192.168.23.78/ender5"
-    settings.printers_file.write_text(yaml.safe_dump(cfg))
+    settings.uckprint_token = None
     with TestClient(create_app(settings)) as c:
-        by_id = {p["id"]: p for p in c.get("/api/printers").json()}
-    assert by_id["ender5"]["public_url"] == "http://192.168.23.78/ender5"
-    assert by_id["ender5"]["public_path"] == "/ender5"
-    assert by_id["a350"]["public_url"] is None
+        jid = make_job(c)
+        wait_done(c, jid)
+        r = c.post(f"/api/jobs/{jid}/send")
+        assert r.status_code == 409 and "UCKSLICE_UCKPRINT_TOKEN" in r.text
+        s = c.get("/api/printers/ender5/status").json()
+        assert s["available"] is False and s["reason"] == "not_configured"
 
 
-def test_endpoints_and_send(client, settings):
+def test_endpoints_and_send(client, settings, uckprint):
     ps = client.get("/api/printers").json()
     assert {p["id"]: p["bed"]["x"] for p in ps} == {"ender5": 230, "a350": 320}
     assert client.get("/api/profiles").json()["filaments"] == ["pla"]
     jid = make_job(client, brick_layers="true")
     assert wait_done(client, jid)["status"] == "done"
     assert client.get("/api/jobs").json()[0]["id"] == jid
-    assert client.post(f"/api/jobs/{jid}/send").status_code == 409  # no key yet
-    r = client.put("/api/printers/ender5", json={"api_key": "SECRET"})
-    assert r.json()["has_api_key"] and "SECRET" not in r.text
-    import psycopg
-    with psycopg.connect(settings.database_url) as raw_conn:
-        raw = raw_conn.execute("select api_key_enc from printer_cfg").fetchone()[0]
-    assert "SECRET" not in raw
-    with respx.mock:
-        route = respx.post("http://ender5/api/files/local").mock(return_value=httpx.Response(201, json={}))
-        r = client.post(f"/api/jobs/{jid}/send")
-        assert r.status_code == 202 and r.json()["send_status"] == "queued"
-        assert wait_sent(client, jid)["sent"] is True
-        assert route.calls.last.request.headers["x-api-key"] == "SECRET"
+    r = client.post(f"/api/jobs/{jid}/send")
+    assert r.status_code == 202 and r.json()["send_status"] == "queued"
+    j = wait_sent(client, jid)
+    assert j["sent"] is True and j["uckprint_job_id"] == "j_1"
+    req = uckprint.uploads[-1]
+    assert req.headers["authorization"] == "Bearer upk_test"
+    assert re.fullmatch(rf"uckslice-job-{jid}-[0-9a-f]{{16}}", req.headers["idempotency-key"])
+    spec = uckprint.jobs["j_1"]["spec"]
+    assert spec["hold"] is True and spec["printer"] == "ender5"  # never auto-starts
+    assert spec["requirements"] == {"nozzle": "0.4", "filament": "pla"}
+    assert spec["source"] == {"system": "uckslice", "ref": str(jid), "url": f"https://slice.example.test/jobs/{jid}"}
+    assert b'filename="cube.gcode"' in req.content
 
 
 def test_failed_job(client, monkeypatch):
@@ -178,11 +166,6 @@ def test_failed_job(client, monkeypatch):
     j = wait_done(client, jid)
     assert j["status"] == "failed" and "missing profile" in j["error"]
     assert client.post(f"/api/jobs/{jid}/send").status_code == 409
-
-
-def test_secretbox_file(tmp_path):
-    a = SecretBox(None, tmp_path / "k"); b = SecretBox(None, tmp_path / "k")
-    assert b.decrypt(a.encrypt("x")) == "x"
 
 
 def test_real_profiles_compose_brick():
@@ -261,29 +244,27 @@ def test_slicing_uses_override(editor_client):
     assert store.resolve("ender5", "0.4", "pla").process["layer_height"] == "0.24"
 
 
-def test_gcode_log_delete_resend(client, settings):
+def test_gcode_log_delete_resend(client, settings, uckprint):
     jid = make_job(client)
     wait_done(client, jid)
     r = client.get(f"/api/jobs/{jid}/gcode")
     assert r.status_code == 200 and "cube.gcode" in r.headers["content-disposition"] and r.content
     lg = client.get(f"/api/jobs/{jid}/log").json()
     assert lg["id"] == jid and lg["status"] == "done" and isinstance(lg["log"], str)
-    # resend to the *other* printer, always select=true print=false
-    assert client.post(f"/api/jobs/{jid}/resend", json={"printer": "a350"}).status_code == 409  # no key
-    client.put("/api/printers/a350", json={"api_key": "K2"})
+    # resend to the *other* printer: a new attempt, so a new Idempotency-Key and a new held uckprint job
     assert client.post(f"/api/jobs/{jid}/resend", json={"printer": "nope"}).status_code == 422
-    with respx.mock:
-        route = respx.post("http://a350/api/files/local").mock(return_value=httpx.Response(201, json={}))
-        r = client.post(f"/api/jobs/{jid}/resend", json={"printer": "a350"})
-        assert r.status_code == 202
-        assert wait_sent(client, jid)["sent"] is True
-        body = route.calls.last.request.content.decode()
-        assert route.calls.last.request.headers["x-api-key"] == "K2"
-        assert 'name="select"\r\n\r\ntrue' in body and 'name="print"\r\n\r\nfalse' in body
-        respx.post("http://a350/api/files/local").mock(return_value=httpx.Response(500))
-        assert client.post(f"/api/jobs/{jid}/resend", json={"printer": "a350"}).status_code == 202
-        j = wait_sent(client, jid)
-        assert j["send_status"] == "failed" and "500" in j["send_error"] and j["sent"] is False
+    r = client.post(f"/api/jobs/{jid}/resend", json={"printer": "a350"})
+    assert r.status_code == 202
+    j = wait_sent(client, jid)
+    assert j["sent"] is True and j["send_printer"] == "a350" and j["uckprint_job_id"] == "j_1"
+    assert uckprint.jobs["j_1"]["spec"]["printer"] == "a350" and uckprint.jobs["j_1"]["state"] == "held"
+    uckprint.fail_submit = uckprint.problem(422, "invalid_gcode", "no G-code moves")
+    assert client.post(f"/api/jobs/{jid}/resend", json={"printer": "a350"}).status_code == 202
+    j = wait_sent(client, jid)
+    assert j["send_status"] == "failed" and "422" in j["send_error"] and "no G-code moves" in j["send_error"]
+    assert j["sent"] is False and j["uckprint_job_id"] is None
+    keys = [u.headers["idempotency-key"] for u in uckprint.uploads]
+    assert len(set(keys)) == 2  # every resend is a new uckprint job
     assert client.delete(f"/api/jobs/{jid}").status_code == 204
     assert not (settings.data_dir / "jobs" / str(jid)).exists()
     for path in ("gcode", "log"):
@@ -306,7 +287,7 @@ def test_db_wrapper_and_migrations(settings):
     from uckslice.db import DB
     db = DB(settings.database_url)
     db.migrate()  # idempotent
-    assert [r["version"] for r in db.all("SELECT version FROM schema_migrations")] == ["0001_initial", "0002_send_status"]
+    assert [r["version"] for r in db.all("SELECT version FROM schema_migrations")] == ["0001_initial", "0002_send_status", "0003_uckprint"]
     jid = db.insert("INSERT INTO jobs(printer,status) VALUES(?,'queued') RETURNING id", ("a",))
     row = db.one("SELECT * FROM jobs WHERE id=?", (jid,))
     assert row["sent"] is False and len(row["created_at"]) == 19 and row["finished_at"] is None

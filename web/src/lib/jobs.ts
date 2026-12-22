@@ -16,6 +16,7 @@ export type ApiJob = {
 	send_error: string | null;
 	sent_at: string | null;
 	send_printer: string | null;
+	uckprint_job_id: string | null;
 	created_at: string;
 	finished_at: string | null;
 };
@@ -52,7 +53,7 @@ export const jobsApi = {
 	async remove(id: number | string): Promise<void> {
 		await req(`/jobs/${id}`, { method: 'DELETE' });
 	},
-	/** Queues the upload (202); poll the job's send_status. Selects on OctoPrint, never starts the print. */
+	/** Queues the send (202); poll the job's send_status. Held in uckprint, never started. */
 	resend: async (id: number | string, printer: string): Promise<ApiJob> =>
 		(
 			await req(`/jobs/${id}/resend`, {

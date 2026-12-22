@@ -37,7 +37,7 @@ sw.addEventListener('fetch', (event) => {
 	if (url.origin !== sw.location.origin) return;
 
 	if (PASSTHROUGH.test(url.pathname)) return; // network only, untouched
-	// OctoPrint lives behind the same proxy at other prefixes (/ender5, /a350): never intercept those.
+	// Only the app's own pages fall back to the cached shell offline.
 	if (req.mode === 'navigate' && /^\/(jobs|profiles|settings)?(\/|$)/.test(url.pathname)) {
 		event.respondWith(fetch(req).catch(async () => (await caches.match('/')) ?? Response.error()));
 		return;

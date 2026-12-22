@@ -38,8 +38,9 @@ spec:
               valueFrom: {secretKeyRef: {name: uckslice-secrets, key: UCKSLICE_OIDC_GOOGLE_CLIENT_ID}}
             - name: UCKSLICE_OIDC_GOOGLE_CLIENT_SECRET
               valueFrom: {secretKeyRef: {name: uckslice-secrets, key: UCKSLICE_OIDC_GOOGLE_CLIENT_SECRET}}
-            - name: UCKSLICE_SECRET_KEY
-              valueFrom: {secretKeyRef: {name: uckslice-secrets, key: UCKSLICE_SECRET_KEY}}
+            # uckprint bearer token (upk_...); until it is set, status shows "not configured" and sends are refused
+            - name: UCKSLICE_UCKPRINT_TOKEN
+              valueFrom: {secretKeyRef: {name: uckslice-secrets, key: UCKSLICE_UCKPRINT_TOKEN, optional: true}}
             - name: UCKSLICE_VAPID_PRIVATE_KEY
               valueFrom: {secretKeyRef: {name: uckslice-secrets, key: UCKSLICE_VAPID_PRIVATE_KEY, optional: true}}
             - name: UCKSLICE_OIDC_GOOGLE_ALLOWED_EMAILS

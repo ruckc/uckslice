@@ -1,3 +1,4 @@
+import json
 import os
 import shutil
 import subprocess
@@ -8,6 +9,7 @@ from pathlib import Path
 
 import pytest
 import httpx
+import respx
 import psycopg
 import yaml
 from fastapi.testclient import TestClient
@@ -16,6 +18,7 @@ from uckslice.config import Settings
 from uckslice.main import create_app
 
 HERE = Path(__file__).parent
+UCKPRINT = "http://uckprint.test/print/api/v1"
 
 
 @pytest.fixture
@@ -70,7 +73,9 @@ def settings(tmp_path, fake_orca, database_url):
     pf = tmp_path / "printers.yaml"
     shutil.copy(HERE.parent / "config" / "printers.yaml", pf)
     return Settings(data_dir=tmp_path / "data", profiles_dir=HERE / "fixtures" / "profiles", printers_file=pf,
-                    orca_bin=str(fake_orca), orca_xvfb=False, secret_key=None, secret_file=tmp_path / "data" / "k", database_url=database_url)
+                    orca_bin=str(fake_orca), orca_xvfb=False, database_url=database_url,
+                    uckprint_url=UCKPRINT, uckprint_token="upk_test", uckprint_events=False,
+                    public_url="https://slice.example.test")
 
 
 @pytest.fixture
@@ -120,3 +125,110 @@ def _auth_env(monkeypatch):
             self.headers["X-Requested-With"] = "uckslice"
             self.cookies.set("uckslice_session", session_cookie(), domain="slicer.example.test")
     monkeypatch.setattr(TC, "__init__", init)
+
+
+class FakeUckprint:
+    """Just enough of uckprint's API v1 (ruckc/uckprint docs/api.md) to test against: printers, readiness, held jobs
+    with Idempotency-Key, and the start gate (PATCH hold=false + require_ready)."""
+
+    def __init__(self):
+        self.readiness = {p: {"state": "needs_reset", "filament": None, "nozzle": None, "reason": "never confirmed",
+                              "confirmed_by": None, "confirmed_at": None} for p in ("ender5", "a350")}
+        self.jobs: dict[str, dict] = {}
+        self.keys: dict[str, str] = {}
+        self.uploads: list[httpx.Request] = []
+        self.fail_submit: httpx.Response | None = None
+        self.gate = None  # threading.Event: hold POST /jobs until set
+        self.printer_override = None  # httpx.Response or exception for GET /printers/{id}
+
+    @staticmethod
+    def problem(status, code, detail, blocked=None):
+        return httpx.Response(status, headers={"content-type": "application/problem+json"},
+                              json={"type": f"https://uckprint/errors/{code}", "title": code, "status": status,
+                                    "detail": detail, "code": code, "blocked_reason": blocked})
+
+    def printer(self, request, pid):
+        if isinstance(self.printer_override, Exception):
+            raise self.printer_override
+        if self.printer_override is not None:
+            return self.printer_override
+        if pid not in self.readiness:
+            return self.problem(404, "not_found", f"no printer {pid}")
+        return httpx.Response(200, json={
+            "id": pid, "name": pid, "connection": "connected", "state": "idle", "error": None,
+            "heaters": {"tool0": {"actual": 21.0, "target": 0.0}, "bed": {"actual": 20.0, "target": 0.0}},
+            "readiness": self.readiness[pid], "queue": {"paused": False, "length": 0}, "current_job": None,
+            "camera_ids": []})
+
+    def get_readiness(self, request, pid):
+        return httpx.Response(200, json=self.readiness[pid])
+
+    def put_readiness(self, request, pid):
+        b = json.loads(request.content)
+        r = self.readiness[pid]
+        if b["state"] == "ready":
+            r.update(state="ready", filament=b["filament"], nozzle=b["nozzle"], reason=None,
+                     confirmed_by=request.headers.get("x-uckprint-actor"), confirmed_at="2026-12-22T12:00:00Z")
+        else:
+            r.update(state="needs_reset", reason=b.get("reason"))
+        return httpx.Response(200, json=r)
+
+    def submit(self, request):
+        if self.gate is not None:
+            self.gate.wait(10)
+        self.uploads.append(request)
+        if self.fail_submit is not None:
+            return self.fail_submit
+        key = request.headers.get("idempotency-key")
+        if key in self.keys:
+            return httpx.Response(200, json=self.jobs[self.keys[key]])
+        body = request.content
+        spec = json.loads(body.split(b'name="job"', 1)[1].split(b"\r\n\r\n", 1)[1].split(b"\r\n--", 1)[0])
+        jid = f"j_{len(self.jobs) + 1}"
+        self.jobs[jid] = {"id": jid, "printer": spec["printer"], "name": spec.get("name", "x"),
+                          "state": "held" if spec.get("hold") else "queued", "position": 0,
+                          "requirements": spec["requirements"], "source": spec.get("source"), "spec": spec,
+                          "actor": request.headers.get("x-uckprint-actor")}
+        self.keys[key] = jid
+        return httpx.Response(201, json=self.jobs[jid])
+
+    def get_job(self, request, jid):
+        return httpx.Response(200, json=self.jobs[jid]) if jid in self.jobs else self.problem(404, "not_found", jid)
+
+    def patch_job(self, request, jid):
+        j = self.jobs.get(jid)
+        if not j:
+            return self.problem(404, "not_found", jid)
+        b = json.loads(request.content)
+        if b.get("hold") is False:
+            r, req = self.readiness[j["printer"]], j["requirements"]
+            if b.get("require_ready"):
+                if r["state"] != "ready":
+                    return self.problem(409, "printer_not_ready", f"{j['printer']} is needs_reset", "needs_reset")
+                if r["filament"] != req["filament"]:
+                    return self.problem(409, "requirements_mismatch",
+                                        f"job needs {req['filament']}, {r['filament']} loaded", "filament_mismatch")
+                if r["nozzle"] != req["nozzle"]:
+                    return self.problem(409, "requirements_mismatch",
+                                        f"job needs {req['nozzle']}, {r['nozzle']} fitted", "nozzle_mismatch")
+            j["state"] = "printing"
+            r.update(state="needs_reset", reason=f"job {jid} started")
+        return httpx.Response(200, json=j)
+
+    def install(self, router):
+        b = UCKPRINT
+        router.get(url__regex=rf"^{b}/printers/(?P<pid>[^/]+)$").mock(side_effect=self.printer)
+        router.get(url__regex=rf"^{b}/printers/(?P<pid>[^/]+)/readiness$").mock(side_effect=self.get_readiness)
+        router.put(url__regex=rf"^{b}/printers/(?P<pid>[^/]+)/readiness$").mock(side_effect=self.put_readiness)
+        router.post(f"{b}/jobs").mock(side_effect=self.submit)
+        router.get(url__regex=rf"^{b}/jobs/(?P<jid>[^/]+)$").mock(side_effect=self.get_job)
+        router.patch(url__regex=rf"^{b}/jobs/(?P<jid>[^/]+)$").mock(side_effect=self.patch_job)
+
+
+@pytest.fixture
+def uckprint():
+    fake = FakeUckprint()
+    with respx.mock(assert_all_called=False) as router:
+        fake.install(router)
+        fake.router, fake.base = router, UCKPRINT
+        yield fake

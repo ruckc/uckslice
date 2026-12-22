@@ -1,10 +1,16 @@
-"""Per-printer readiness (human-declared) and operator requests.
+"""Printer readiness (held by uckprint) and operator requests (held here).
 
-A model drives prints; humans clear the bed and change filament/nozzle, then declare it here.
-Import-safe and dependency-light: call `bind(db)` once (done by the app lifespan), then use
-mark_needs_reset / mark_ready / get_readiness anywhere (e.g. a print-end watcher)."""
+A model drives prints; humans clear the bed and change filament/nozzle, then declare it. The declaration lives in
+uckprint, which refuses to start a job unless the printer is `ready` with the job's filament and nozzle, and flips
+the printer back to `needs_reset` when a print ends. uckslice proxies it for its UI and MCP tools and keeps the
+operator requests (what the model asked a human to do), which uckprint knows nothing about.
+
+Import-safe: call `bind(db)` once (done by the app lifespan), then create_request anywhere."""
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
+
+from .auth import identity
+from .uckprint import Uckprint, UckprintError
 
 ACTIONS = ("clear_bed", "change_filament", "change_nozzle", "other")
 
@@ -23,59 +29,28 @@ def _d(db):
     return d
 
 
-def get_readiness(printer_id: str, db=None) -> dict:
-    """Unknown printers/rows are 'needs_reset' (conservative)."""
-    r = _d(db).one("SELECT * FROM printer_readiness WHERE printer_id=?", (printer_id,))
-    if not r:
+def get_readiness(printer_id: str, up: Uckprint) -> dict:
+    """uckprint's readiness, or a conservative needs_reset with the reason when uckprint can't be asked."""
+    try:
+        r = up.readiness(printer_id)
+    except UckprintError as e:
         return {"printer_id": printer_id, "state": "needs_reset", "filament": None, "nozzle": None,
-                "reason": "never confirmed", "confirmed_at": None}
-    return {k: r[k] for k in ("printer_id", "state", "filament", "nozzle", "reason", "confirmed_at")}
-
-
-def _upsert(db, pid, state, filament, nozzle, reason, confirmed):
-    db.execute(
-        "INSERT INTO printer_readiness(printer_id,state,filament,nozzle,reason,confirmed_at,updated_at) "
-        "VALUES(?,?,?,?,?,?,CURRENT_TIMESTAMP) ON CONFLICT(printer_id) DO UPDATE SET state=excluded.state, "
-        "filament=excluded.filament, nozzle=excluded.nozzle, reason=excluded.reason, "
-        "confirmed_at=excluded.confirmed_at, updated_at=CURRENT_TIMESTAMP",
-        (pid, state, filament, nozzle, reason, confirmed))
-
-
-def mark_needs_reset(printer_id: str, reason: str = "", db=None) -> None:
-    """Bed no longer clear (print started/ended). Keeps the last declared filament/nozzle."""
-    d = _d(db)
-    cur = get_readiness(printer_id, d)
-    _upsert(d, printer_id, "needs_reset", cur["filament"], cur["nozzle"], reason, cur["confirmed_at"])
-
-
-def mark_ready(printer_id: str, filament: str, nozzle: str, db=None) -> None:
-    """A human declares: bed clear, `filament` and `nozzle` loaded."""
-    d = _d(db)
-    from datetime import datetime, timezone
-    _upsert(d, printer_id, "ready", filament, nozzle, None, datetime.now(timezone.utc).isoformat(timespec="seconds"))
-
-
-def check_start(printer_id: str, job_filament: str, job_nozzle: str, db=None) -> str | None:
-    """None if a print of this job may start, else a message naming what is missing/mismatched."""
-    r = get_readiness(printer_id, db)
-    if r["state"] != "ready":
-        return (f"printer {printer_id!r} is {r['state']} ({r['reason'] or 'no operator confirmation'}); a human must "
-                f"clear the bed and mark it ready. Use request_operator_action(action='clear_bed').")
-    problems = []
-    if r["filament"] != job_filament:
-        problems.append(f"filament: job needs {job_filament!r} but {r['filament']!r} is declared loaded "
-                        f"(request_operator_action action='change_filament')")
-    if r["nozzle"] != job_nozzle:
-        problems.append(f"nozzle: job needs {job_nozzle!r} but {r['nozzle']!r} is declared loaded "
-                        f"(request_operator_action action='change_nozzle')")
-    return "; ".join(problems) or None
+                "reason": e.message, "confirmed_at": None, "confirmed_by": None, "available": False}
+    return {"printer_id": printer_id, "state": r.get("state", "needs_reset"), "filament": r.get("filament"),
+            "nozzle": r.get("nozzle"), "reason": r.get("reason"), "confirmed_at": r.get("confirmed_at"),
+            "confirmed_by": r.get("confirmed_by"), "available": True}
 
 
 def create_request(printer_id: str, action: str, message: str, db=None) -> dict:
     d = _d(db)
     rid = d.insert("INSERT INTO operator_requests(printer_id,action,message) VALUES(?,?,?) RETURNING id",
-                    (printer_id, action, message))
+                   (printer_id, action, message))
     return d.one("SELECT * FROM operator_requests WHERE id=?", (rid,))
+
+
+def resolve_open(printer_id: str, db=None) -> None:
+    _d(db).execute("UPDATE operator_requests SET status='resolved', resolved_at=CURRENT_TIMESTAMP "
+                   "WHERE printer_id=? AND status='open'", (printer_id,))
 
 
 # --- REST ------------------------------------------------------------------------------------
@@ -94,10 +69,15 @@ def _known(request: Request, pid: str):
         raise HTTPException(404, "unknown printer")
 
 
+def _upstream(e: UckprintError) -> HTTPException:
+    # uckprint's own 4xx (validation, unknown printer) pass through; anything else is a bad gateway
+    return HTTPException(e.status if 400 <= e.status < 500 else 502, e.message)
+
+
 @router.get("/api/printers/{pid}/readiness")
 def read(pid: str, request: Request):
     _known(request, pid)
-    return get_readiness(pid, request.app.state.db)
+    return get_readiness(pid, request.app.state.uckprint)
 
 
 @router.put("/api/printers/{pid}/readiness")
@@ -105,7 +85,7 @@ def put(pid: str, body: ReadinessBody, request: Request):
     _known(request, pid)
     st = request.app.state
     if body.state == "needs_reset":
-        mark_needs_reset(pid, body.reason or "set by operator", st.db)
+        upd = {"state": "needs_reset", "reason": body.reason or "set by operator"}
     elif body.state == "ready":
         if not body.filament or not body.nozzle:
             raise HTTPException(422, "ready requires filament and nozzle")
@@ -113,12 +93,16 @@ def put(pid: str, body: ReadinessBody, request: Request):
             raise HTTPException(422, f"unknown filament {body.filament!r}")
         if body.nozzle not in st.printers[pid].get("nozzles", []):
             raise HTTPException(422, f"nozzle {body.nozzle!r} not available on this printer")
-        mark_ready(pid, body.filament, body.nozzle, st.db)
-        st.db.execute("UPDATE operator_requests SET status='resolved', resolved_at=CURRENT_TIMESTAMP "
-                      "WHERE printer_id=? AND status='open'", (pid,))
+        upd = {"state": "ready", "filament": body.filament, "nozzle": body.nozzle}
     else:
         raise HTTPException(422, "state must be needs_reset or ready")
-    return get_readiness(pid, st.db)
+    try:
+        st.uckprint.set_readiness(pid, upd, actor=identity.user_label(identity.request_user(request)))
+    except UckprintError as e:
+        raise _upstream(e)
+    if body.state == "ready":
+        resolve_open(pid, st.db)
+    return get_readiness(pid, st.uckprint)
 
 
 @router.get("/api/operator-requests")

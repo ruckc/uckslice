@@ -31,12 +31,14 @@ Images (pin in the kustomize `images:`, never `latest`):
    and wait for the Cluster, Role and Database to be ready. Read the URL from Secret `uckslice-uckslice-credentials`
    (key `uri`) inside the sandbox and change its `sslmode` to `require`.
 4. **Secret `uckslice-secrets`** in `env-uckslice`, built by you, never echoed: `UCKSLICE_SESSION_SECRET` (random, 64 hex
-   chars), `UCKSLICE_SECRET_KEY` (a new Fernet key), `UCKSLICE_DATABASE_URL` (step 3), and
+   chars), `UCKSLICE_DATABASE_URL` (step 3), and
    `UCKSLICE_OIDC_GOOGLE_CLIENT_ID` and `UCKSLICE_OIDC_GOOGLE_CLIENT_SECRET` from `~/test.txt` in this sandbox, and
    `UCKSLICE_OIDC_GOOGLE_ALLOWED_EMAILS` from the task prompt (never empty: that admits any Google account). Use mode-600
-   temporary files or environment variables and delete those afterwards; leave `~/test.txt` to the owner. A new `UCKSLICE_SECRET_KEY` means earlier OctoPrint API keys could not be decrypted (none exist yet).
+   temporary files or environment variables and delete those afterwards; leave `~/test.txt` to the owner. `UCKSLICE_UCKPRINT_TOKEN` is added later, when uckprint runs on the Pi: it arrives out of band and goes from
+   a mode-600 file straight into the Secret (`kubectl create secret ... --dry-run=client -o yaml | kubectl apply -f -`
+   or `kubectl patch`), never through output.
 5. **Config.** ConfigMap `uckslice-config`: `UCKSLICE_PUBLIC_URL=https://slice.ruck.io`,
-   `UCKSLICE_OIDC_PROVIDERS=google`. The Google callback is `https://slice.ruck.io/auth/google/callback`.
+   `UCKSLICE_OIDC_PROVIDERS=google`, `UCKSLICE_UCKPRINT_URL=http://192.168.23.78/print/api/v1`. The Google callback is `https://slice.ruck.io/auth/google/callback`.
 6. **Apply.** `kubectl apply -k deploy/k8s/overlays/db-external` with the images pinned; wait for rollouts of
    `uckslice-api` and `uckslice-web`.
 7. **Internal checks** from a throwaway curl pod against `http://uckslice-api:8000` (and `http://uckslice-web:3000/`): `GET /api/health` returns
@@ -47,5 +49,4 @@ Images (pin in the kustomize `images:`, never `latest`):
    hosts. Report the `<name>.enzarb.dev` address. The `slice.ruck.io` host
    is added later through enzarb; do not add it yourself.
 9. **Report** what passed, what failed with exact error text, the address, and what the owner must do: add redirect URI
-   `https://slice.ruck.io/auth/google/callback` in the Google console; enter OctoPrint API keys in the uckslice UI after
-   login. Untested: real Google login, MCP clients, any print.
+   `https://slice.ruck.io/auth/google/callback` in the Google console. Untested: real Google login, MCP clients, any print.

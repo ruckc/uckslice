@@ -1,12 +1,13 @@
 # uckslice
 
-Web-based slicer for two printers, with brick-layer slicing, that sends sliced G-code straight
-to their OctoPrint servers (upload and select, never auto-start).
+Web-based slicer for two printers, with brick-layer slicing, that sends sliced G-code to
+[uckprint](https://github.com/ruckc/uckprint), the print server on the Pi that drives both printers (queued on hold,
+never auto-started).
 
-| Printer | Firmware | Bed (mm) | OctoPrint |
+| Printer | Firmware | Bed (mm) | uckprint id |
 |---|---|---|---|
-| Creality Ender 5, Microswiss NG direct drive, SKR Mini E3 v3 + CR Touch | Marlin 2 | 230 x 225 x 300 | `/ender5` |
-| Snapmaker 2.0 A350 | Marlin-based | 320 x 350 x 325 | `/a350` |
+| Creality Ender 5, Microswiss NG direct drive, SKR Mini E3 v3 + CR Touch | Marlin 2 | 230 x 225 x 300 | `ender5` |
+| Snapmaker 2.0 A350 | Marlin-based | 320 x 350 x 325 | `a350` |
 
 ## Architecture
 
@@ -16,7 +17,7 @@ flowchart LR
   subgraph enz["enzarb environment uckslice (namespace env-uckslice, gVisor, PSA restricted)"]
     exp["Exposure slice<br/>https://slice.ruck.io (Let's Encrypt)<br/>path routes: /api /auth /mcp /authorize /token<br/>/revoke /register /.well-known/oauth-* to api"]
     web["uckslice-web (distroless Node LTS)<br/>SvelteKit 3 + truss-ui<br/>plate view, G-code preview,<br/>profile editor, job queue"]
-    api["uckslice-api (FastAPI)<br/>job queue, profile compose,<br/>encrypted OctoPrint keys"]
+    api["uckslice-api (FastAPI)<br/>job queue, profile compose,<br/>operator requests, push"]
     orca["OrcaSlicer CLI (PR 8181)<br/>staggered_perimeters = brick layers"]
     data[("/data PVC<br/>jobs, G-code,<br/>profile overrides")]
     pg[("pgop Postgres 19<br/>uckslice-pg")]
@@ -24,25 +25,25 @@ flowchart LR
   end
   subgraph pi["Raspberry Pi 192.168.23.78 (Docker)"]
     rprox["rprox reverse proxy :80"]
-    e5["ender5 OctoPrint"]
-    a350["a350 OctoPrint"]
+    uckprint["uckprint<br/>serial owner, queue,<br/>readiness gate, cameras"]
+    octo["OctoPrint (ender5, a350)<br/>only for a released printer"]
   end
   ender["Ender 5"]
   snap["Snapmaker A350"]
 
   user --> exp
-  user -.->|"printer links (public_url)"| rprox
   exp -->|"/ (default)"| web
   exp -->|"api paths"| api
   api --> orca
   api --- data
   api --- pg
   api --- profiles
-  api ==>|"http://192.168.23.78/ender5, /a350<br/>POST /api/files/local, select=true, print=false<br/>X-Api-Key per printer"| rprox
-  rprox --> e5
-  rprox --> a350
-  e5 --- ender
-  a350 --- snap
+  api ==>|"http://192.168.23.78/print/api/v1<br/>POST /jobs (hold), PATCH hold=false + require_ready<br/>readiness, status, SSE /events; bearer upk_ token"| rprox
+  rprox --> uckprint
+  rprox -.-> octo
+  uckprint === ender
+  uckprint === snap
+  octo -.->|"release / claim"| uckprint
 ```
 
 Static render: [docs/architecture.png](docs/architecture.png) (source: `docs/architecture.mmd`).
@@ -50,19 +51,20 @@ Static render: [docs/architecture.png](docs/architecture.png) (source: `docs/arc
 **Flow:** pick a printer, nozzle (0.2/0.4/0.6/0.8) and filament, place the model on the plate,
 optionally enable brick layers, and slice. The API composes the layered profile, runs the
 OrcaSlicer CLI, and stores the G-code. Review it in the layer preview, then send it. The API
-uploads it to that printer's OctoPrint and selects it; you start the print on OctoPrint.
-The UI nav links to both OctoPrint instances.
+queues it in uckprint on hold. On the Printers page a person declares each printer reset (bed clear, filament and nozzle
+loaded); a print starts only when it is released (the MCP `start_print` tool, with confirmation, or uckprint itself) and
+uckprint finds the printer ready with the job's filament and nozzle. See [docs/uckprint.md](docs/uckprint.md).
 
 ## Repository layout
 
 | Path | What |
 |---|---|
 | `web/` | SvelteKit 3 UI with `@ruckc/truss-ui` |
-| `api/` | FastAPI backend, Orca engine adapter, OctoPrint client, tests |
+| `api/` | FastAPI backend, Orca engine adapter, uckprint client, tests |
 | `profiles/` | Layered printer, nozzle and filament profiles; `compose.py`, `validate.py` |
 | `engine/orca/` | Multi-stage Dockerfile that builds OrcaSlicer with brick layers; test slice script |
 | `deploy/k8s/` | Kustomize manifests for enzarb (base, `db-external` and `db-statefulset` overlays), pgop and Exposure |
-| `deploy/pi/` | Copy of the Pi compose file (rprox and OctoPrint only; source of truth is `/home/ruckc/compose.yaml`) |
+| `deploy/pi/` | Copy of the Pi compose file (source of truth is `/home/ruckc/compose.yaml`; uckprint ships its own) |
 | `.github/workflows/` | `orca-engine` (rebuilt only when the Orca pin changes) and `app-images` |
 
 ## Images
@@ -74,13 +76,13 @@ Node.js LTS) are built by `app-images.yml` on the enzarb runner, tagged with the
 ## Deploy (enzarb)
 
 uckslice runs in the enzarb environment `uckslice` (namespace `env-uckslice`) at https://slice.ruck.io; see
-[docs/deploy-enzarb.md](docs/deploy-enzarb.md) and [docs/deploy-from-sandbox.md](docs/deploy-from-sandbox.md). The Pi only runs
-rprox and the two OctoPrint instances; the api reaches them at `http://192.168.23.78/ender5` and `/a350`.
+[docs/deploy-enzarb.md](docs/deploy-enzarb.md) and [docs/deploy-from-sandbox.md](docs/deploy-from-sandbox.md). The Pi runs rprox,
+uckprint and OctoPrint; the api reaches uckprint at `http://192.168.23.78/print/api/v1` with the bearer token
+`UCKSLICE_UCKPRINT_TOKEN`.
 
 **Authentication is mandatory** and the api will not start without it: set `UCKSLICE_PUBLIC_URL` (https, a public
 domain name), `UCKSLICE_SESSION_SECRET` and at least one OIDC provider (Google first) in Secret `uckslice-secrets` and ConfigMap `uckslice-config`; see
-[docs/auth.md](docs/auth.md). Then open `UCKSLICE_PUBLIC_URL`, sign in, and set each printer's OctoPrint API key
-(`PUT /api/printers/{id}`); keys are stored encrypted.
+[docs/auth.md](docs/auth.md). Then open `UCKSLICE_PUBLIC_URL` and sign in.
 
 ## Custom settings and derived profiles
 
@@ -101,6 +103,7 @@ option is off by default.
 ## Status
 
 Verified: the full API slice (upload, brick layers on, G-code out) in Docker on amd64, and
-multi-arch image builds. Deployed on enzarb (slice test under gVisor, health, auth checks). Not yet verified: uploads to a real OctoPrint,
+multi-arch image builds. Deployed on enzarb (slice test under gVisor, health, auth checks). Sends, the readiness gate, starts and
+print notifications are verified end to end against uckprint's simulated printers. Not yet verified: uckprint on the Pi,
 the A350 profile, nozzles other than 0.4, and any real print. The Ender 5 probe offset in
 firmware is still a placeholder. Work is tracked in GitHub issues.

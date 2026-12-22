@@ -101,16 +101,6 @@
 			<Badge intent={ready ? 'success' : 'warning'} data-testid="readiness-badge">
 				{ready ? 'Ready' : 'Needs reset'}
 			</Badge>
-			{#if printer.public_url || printer.public_path}
-				<a
-					class="octo"
-					href={printer.public_url ?? `${printer.public_path}/`}
-					target="_blank"
-					rel="noopener"
-				>
-					OctoPrint ↗
-				</a>
-			{/if}
 		</div>
 	{/snippet}
 
@@ -120,12 +110,26 @@
 		{:else if !status.available}
 			<p class="warn" data-testid="status-unavailable">{status.message}</p>
 		{:else}
+			{#if status.connection === 'released'}
+				<p class="warn" data-testid="released">
+					Released to another program (e.g. OctoPrint): uckprint can't print on it until it is
+					claimed back.
+				</p>
+			{:else if status.connection !== 'connected'}
+				<p class="warn">Printer {status.connection}{status.error ? `: ${status.error}` : ''}</p>
+			{/if}
 			<div class="grid">
-				<span class="k">State</span><span data-testid="state">{status.state ?? 'Unknown'}</span>
+				<span class="k">State</span><span data-testid="state">{status.state}</span>
 				<span class="k">Bed</span><span>{fmtTemp(status.temperatures.bed)}</span>
 				<span class="k">Tool</span><span>{fmtTemp(status.temperatures.tool0)}</span>
 				<span class="k">File</span><span>{status.current_job.file ?? 'none'}</span>
 				<span class="k">Time left</span><span>{fmtTime(status.progress.time_left_s)}</span>
+				<span class="k">Queue</span><span>
+					{status.queue.length ?? 0} job{status.queue.length === 1 ? '' : 's'}{status.queue
+						.blocked_reason
+						? ` (${status.queue.blocked_reason.replaceAll('_', ' ')})`
+						: ''}
+				</span>
 			</div>
 			{#if status.progress.percent != null}
 				<ProgressBar
@@ -149,6 +153,7 @@
 				<span class="k">Confirmed</span>
 				<span>
 					{readiness.confirmed_at ? new Date(readiness.confirmed_at).toLocaleString() : 'never'}
+					{readiness.confirmed_by ? `by ${readiness.confirmed_by}` : ''}
 				</span>
 				{#if !ready && readiness.reason}
 					<span class="k">Why</span><span>{readiness.reason}</span>
@@ -170,7 +175,7 @@
 				Marking ready is <strong>your declaration</strong> that this machine is physically reset:
 				bed clear, and the filament and nozzle below actually loaded. The model's
 				<code>start_print</code>
-				is refused until you do this.
+				is refused until you do this, and uckprint starts no queued job either.
 			</p>
 			<Checkbox label="Bed is clear" bind:checked={clear} />
 			<Select
@@ -201,10 +206,6 @@
 		display: flex;
 		align-items: center;
 		gap: 0.75rem;
-	}
-	.octo {
-		margin-left: auto;
-		font-size: 0.875rem;
 	}
 	section + section {
 		margin-top: 1rem;

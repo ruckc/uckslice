@@ -2,8 +2,8 @@
 
 Runbook for moving the uckslice services (api, web; the Pi's nginx front is replaced by Exposure path routes) from the Pi's docker compose
 (`deploy/pi/compose.yaml`) to an enzarb environment: one namespace on a single amd64 node, Pod Security Admission
-`restricted`, gVisor (`runsc`) by default. The Pi keeps running **rprox and OctoPrint** (ender5, a350); it only loses the
-`uckslice` profile services.
+`restricted`, gVisor (`runsc`) by default. The Pi keeps running **rprox, uckprint and OctoPrint**; it only loses the `uckslice` profile
+services. uckslice talks to the printers only through uckprint ([uckprint.md](uckprint.md)).
 
 Manifests live in `deploy/k8s/` (kustomize). Nothing here has been applied to a cluster yet; it was validated with
 `kubectl kustomize` and `kubectl apply --dry-run=client` only.
@@ -16,12 +16,8 @@ Manifests live in `deploy/k8s/` (kustomize). Nothing here has been applied to a 
 | `web/Dockerfile` | Distroless Node.js LTS runtime (`gcr.io/distroless/nodejs<LTS major>-debian13`, no shell or npm), `USER 10001:10001`, writes nothing. |
 | routing | No proxy pod: Exposure `slice` (`deploy/k8s/exposure.yaml`) sends the api paths (`/api`, `/auth`, `/authorize`, `/token`, `/register`, `/revoke`, `/mcp`, `/.well-known/oauth-*`) to `uckslice-api:8000` and the rest to `uckslice-web:3000`. Prefixes may not end in `/`; never route all of `/.well-known` (Let's Encrypt HTTP-01 uses `/.well-known/acme-challenge/`). |
 | pods | `runAsNonRoot`, 10001, seccomp `RuntimeDefault`, no privilege escalation, `drop: [ALL]`, read-only root fs with emptyDir `/tmp`, no initContainers, no service-account token. |
-| `printers.yaml` | ConfigMap `uckslice-printers`, mounted at `/etc/uckslice/printers.yaml` (`UCKSLICE_PRINTERS_FILE`). OctoPrint URLs are `http://192.168.23.78/ender5` and `/a350` (through rprox on the Pi). |
-
-`public_path` (`/ender5`, `/a350`) only resolves on the Pi's own host (rprox serves those paths there). On
-`slice.ruck.io` the UI must link to the Pi explicitly, so each printer may carry an optional absolute `public_url`
-(exposed by `/api/printers`); the UI nav and printer card prefer it over `public_path`. Without it the old behaviour is
-unchanged.
+| `printers.yaml` | ConfigMap `uckslice-printers`, mounted at `/etc/uckslice/printers.yaml` (`UCKSLICE_PRINTERS_FILE`): bed and nozzles for slicing; ids match uckprint's. |
+| uckprint | `UCKSLICE_UCKPRINT_URL=http://192.168.23.78/print/api/v1` (ConfigMap, through rprox on the Pi) and `UCKSLICE_UCKPRINT_TOKEN` (Secret, optional until uckprint is running). |
 
 ### Verified locally (docker, no cluster)
 
@@ -53,10 +49,10 @@ manifest change needed. `overlays/db-statefulset` is the alternative: a `postgre
 | Images | `enzarb.io/uckslice-api:<commit sha>` and `enzarb.io/uckslice-web:<commit sha>` (also `:latest`; deploy by sha or digest, not latest). Names have no org path; the registry attributes them to the repo owner. CI (`app-images.yml`) builds with `--pull`; the api also gets `UPGRADE_EPOCH=<UTC date>` so each day's first build reruns its apt upgrade, and web gets `NODE_MAJOR` = the major of `node:lts`. |
 | Pull secret | None to create, but the pod specs must name it: enzarb's admission policy `enzarb-env-registry-pulls` rejects any pod with `enzarb.io` images unless every such container has `imagePullPolicy: Always` and the pod has exactly `imagePullSecrets: [{name: enzarb-registry}]` (the environment's own secret; no other, also not on its ServiceAccount). enzarb does not fill these in before validation. The base manifests set both. |
 | Environment | name `uckslice` (namespace `env-uckslice`), gVisor, egress default deny, limits 6 CPU / 8 GiB memory / 30 GiB storage. Budget: api request 0.5 CPU / 2 GiB, limit 2 CPU / 4 GiB / 4 GiB ephemeral (measured: a 120 mm, 245k-triangle, 600-layer model peaked at 0.5 GiB; a 220 mm, 980k-triangle, 1100-layer model at 1.7 GiB and 9 s, 111 MiB of G-code; job files go to the `/data` PVC, `/tmp` stays near empty), web 0.5 CPU / 256 MiB / 256 MiB, PVC `/data` 10 GiB (`enzarb-lvm`), Postgres via pgop (or the 10 GiB StatefulSet overlay). The api uses strategy `Recreate`; web rolling updates need one extra pod. |
-| Secrets (names only) | `uckslice-secrets`: `UCKSLICE_SESSION_SECRET` (>= 32 chars), `UCKSLICE_OIDC_GOOGLE_CLIENT_ID`, `UCKSLICE_OIDC_GOOGLE_CLIENT_SECRET`, `UCKSLICE_SECRET_KEY` (Fernet; reuse the Pi's so stored OctoPrint keys decrypt), `UCKSLICE_DATABASE_URL` (or `UCKSLICE_PG_PASSWORD` for the StatefulSet overlay), optional `UCKSLICE_VAPID_PRIVATE_KEY`, `UCKSLICE_OIDC_GOOGLE_ALLOWED_EMAILS` (set one: empty admits any Google account). Values come from the user, never from git or chat. |
-| Config | `UCKSLICE_PUBLIC_URL=https://slice.ruck.io`, `UCKSLICE_OIDC_PROVIDERS=google` (ConfigMap `uckslice-config`). Google redirect URI: `https://slice.ruck.io/auth/google/callback`. |
+| Secrets (names only) | `uckslice-secrets`: `UCKSLICE_SESSION_SECRET` (>= 32 chars), `UCKSLICE_OIDC_GOOGLE_CLIENT_ID`, `UCKSLICE_OIDC_GOOGLE_CLIENT_SECRET`, `UCKSLICE_UCKPRINT_TOKEN` (uckprint bearer token, optional until uckprint runs), `UCKSLICE_DATABASE_URL` (or `UCKSLICE_PG_PASSWORD` for the StatefulSet overlay), optional `UCKSLICE_VAPID_PRIVATE_KEY`, `UCKSLICE_OIDC_GOOGLE_ALLOWED_EMAILS` (set one: empty admits any Google account). Values come from the user, never from git or chat. |
+| Config | `UCKSLICE_PUBLIC_URL=https://slice.ruck.io`, `UCKSLICE_OIDC_PROVIDERS=google`, `UCKSLICE_UCKPRINT_URL` (ConfigMap `uckslice-config`). Google redirect URI: `https://slice.ruck.io/auth/google/callback`. |
 | Internet egress (443) | `accounts.google.com`, `oauth2.googleapis.com`, `www.googleapis.com`, `openidconnect.googleapis.com` (Google OIDC discovery, token, JWKS, userinfo; read from Google's discovery document on 2026-12-20). **MCP CIMD**: the api fetches each MCP client's metadata document (its `client_id` URL) over https, so allow the hosts of the clients you use (Claude: `claude.ai`, client_id `https://claude.ai/oauth/mcp-oauth-client-metadata`, redirect `https://claude.ai/api/mcp/auth_callback`, taken from the maps repo's tests, not yet seen in a live uckslice login; Gemini web: metadata document at `accountlinking.google.com`, redirect back to `oauth-redirect.googleusercontent.com`, per a third-party report, unconfirmed here; check the `oauth authorize` log line on the first sign-in. Gemini CLI uses dynamic registration and is not supported). Web push (optional, browser dependent): `fcm.googleapis.com`, `*.push.services.mozilla.com`, `*.push.apple.com`, `*.notify.windows.com`. |
-| LAN | TCP 80 to `192.168.23.78` only (use the IP). OctoPrint is `http://192.168.23.78/ender5` and `/a350` through rprox on the Pi. The user opens the firewall hole. |
+| LAN | TCP 80 to `192.168.23.78` only (use the IP). uckprint is `http://192.168.23.78/print/api/v1` through rprox on the Pi. The user opens the firewall hole. |
 
 ## Runbook (for the uckslice session in the enzarb environment)
 
@@ -69,7 +65,7 @@ deploy: from that sandbox you deploy with `kubectl`.
    note the commit sha. Pin it in `deploy/k8s/base/kustomization.yaml` (`images:` `newTag: <sha>`).
 3. **Test first, before deploying anything.**
    * LAN: run a throwaway pod (restricted PSA) in the namespace and `curl -s -o /dev/null -w '%{http_code}\n'
-     http://192.168.23.78/ender5/` (expect 302 or 200). If it fails, stop and tell the user (firewall).
+     http://192.168.23.78/print/api/v1/health` (expect 200; any HTTP answer proves the route). If it fails, stop and tell the user (firewall).
    * Egress: `curl -sI https://accounts.google.com/.well-known/openid-configuration` from a pod (expect 200).
    * Slicer under gVisor, non-root: run the api image as a pod with the manifest's securityContext, then
      `kubectl exec` and slice `engine/orca/test-cube-20mm.stl` through the API or run `/opt/orca/bin/orca-slicer --slice 0`
@@ -81,7 +77,7 @@ deploy: from that sandbox you deploy with `kubectl`.
 5. **Apply.** `kubectl apply -k deploy/k8s/overlays/db-external` (or `db-statefulset`), then
    `kubectl -n env-uckslice rollout status deploy/uckslice-api deploy/uckslice-web`. Pods rejected
    by PSA/gVisor: read the event; nothing in the specs needs privileges.
-6. **Data (optional).** The api creates its schema on start. To carry over jobs and printer keys, export from the Pi's
+6. **Data (optional).** The api creates its schema on start. To carry over jobs, export from the Pi's
    `uckslice-data` volume and import into the new database (`kubectl cp` files into `/data`). Do it with the Pi api stopped.
 7. **Internal verification** (before publishing): from a throwaway pod (this sandbox cannot exec or port-forward),
    `curl http://uckslice-api:8000/api/health` returns `{"status":"ok"}`; `/api/printers` without login is 401;
@@ -91,14 +87,14 @@ deploy: from that sandbox you deploy with `kubectl`.
    **no hosts first**. Only after the enzarb session confirms the DNS CNAME for
    `slice.ruck.io` (DNS goes through the enzarb session and coordinator, not you), add `hosts: [slice.ruck.io]`. The manifest is `deploy/k8s/exposure.yaml` (env-uckslice: `s3l3fjvcwb.enzarb.dev`).
 9. **Google OAuth.** Add redirect URI `https://slice.ruck.io/auth/google/callback` in the Google console (keep the old one until
-   cutover is done). Log in, slice the 20 mm cube, set each printer's API key (`PUT /api/printers/{id}`), check
-   `/api/printers/{id}/status` works, and connect an MCP client to `https://slice.ruck.io/mcp` (it identifies itself with a
+   cutover is done). Log in, slice the 20 mm cube, check
+   `/api/printers/{id}/status` shows uckprint's state, and connect an MCP client to `https://slice.ruck.io/mcp` (it identifies itself with a
    CIMD URL; no registration).
 10. **Retire the Pi copy.** Done in the repo: `deploy/pi/compose.yaml` no longer has the `uckslice` profile services,
     the `uckslice-data`/`uckslice-pg` volumes, the `uckslice` network, the `uckslice-nginx` config or rprox's `/` route.
     On the Pi (owner): back up `~/compose.yaml`, run `docker compose --profile uckslice down`, copy the new file over
     `~/compose.yaml`, recreate rprox (`docker compose --profile ender5 --profile a350 up -d --no-build --force-recreate
-    --no-deps reverse-proxy`), then remove the old volumes. **Keep** `reverse-proxy` (rprox), `ender5`, `a350`.
+    --no-deps reverse-proxy`), then remove the old volumes. **Keep** `reverse-proxy` (rprox), `ender5`, `a350` and uckprint.
 
 ## Behaviour to know about
 
@@ -108,8 +104,8 @@ deploy: from that sandbox you deploy with `kubectl`.
   mcp SDK's streamable HTTP responses use `sse-starlette`, which sends an SSE comment ping every 15 s by default (not
   disabled by the SDK or by us), so open streams stay alive. The Exposure routes `/mcp` straight to the api
   (no buffering proxy of our own in between). Redeploys and node restarts drop open streams, so MCP clients must reconnect.
-* **`/api/jobs/{id}/send`** is becoming asynchronous (issue 29, separate change), which also removes the 60 s limit as a
-  concern for pushing large G-code to OctoPrint.
+* **`/api/jobs/{id}/send`** is asynchronous (issue 29): the api uploads to uckprint in a worker thread, so the 60 s
+  limit of the public address does not apply to large G-code.
 * **Single replica.** The api uses one RWO `/data` volume (strategy `Recreate`) and runs slices in-process. Limits are
   2 CPU / 4 Gi.
 * **gVisor risks if something misbehaves** (none seen in local runsc tests with Orca, API and Postgres): software GL

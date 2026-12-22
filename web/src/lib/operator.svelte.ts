@@ -1,22 +1,28 @@
-/** Operator-side API (printer status, readiness, operator requests, #25) plus a shared open-request counter. */
+/** Operator-side API (printer status and readiness from uckprint, operator requests, #25, #35) plus a shared
+ * open-request counter. */
 
 export type PrinterInfo = {
 	id: string;
 	name: string;
 	nozzles: string[];
-	public_path?: string | null;
-	public_url?: string | null;
-	has_api_key: boolean;
 };
 export type PrinterStatus =
 	| { available: false; reason: string; message: string }
 	| {
 			available: true;
-			state: string | null;
-			flags: Record<string, boolean>;
+			/** uckprint: released = handed to another program (e.g. OctoPrint), can't print here */
+			connection: 'disconnected' | 'connecting' | 'connected' | 'error' | 'released';
+			state: string;
+			error: string | null;
 			temperatures: Record<string, { actual: number | null; target: number | null }>;
-			current_job: { file: string | null };
-			progress: { percent: number | null; print_time_s: number | null; time_left_s: number | null };
+			current_job: { file: string | null; state: string | null; uckslice_job_id: string | null };
+			progress: {
+				percent: number | null;
+				print_time_s: number | null;
+				time_left_s: number | null;
+				layer: number | null;
+			};
+			queue: { paused?: boolean; length?: number; blocked_reason?: string | null };
 	  };
 export type Readiness = {
 	printer_id: string;
@@ -25,6 +31,9 @@ export type Readiness = {
 	nozzle: string | null;
 	reason: string | null;
 	confirmed_at: string | null;
+	confirmed_by: string | null;
+	/** false: uckprint could not be asked; `reason` says why */
+	available: boolean;
 };
 export type OperatorRequest = {
 	id: number;

@@ -3,7 +3,7 @@ flowchart LR
   subgraph enz["enzarb environment uckslice (namespace env-uckslice, gVisor, PSA restricted)"]
     exp["Exposure slice<br/>https://slice.ruck.io (Let's Encrypt)<br/>path routes: /api /auth /mcp /authorize /token<br/>/revoke /register /.well-known/oauth-* to api"]
     web["uckslice-web (distroless Node LTS)<br/>SvelteKit 3 + truss-ui<br/>plate view, G-code preview,<br/>profile editor, job queue"]
-    api["uckslice-api (FastAPI)<br/>job queue, profile compose,<br/>encrypted OctoPrint keys"]
+    api["uckslice-api (FastAPI)<br/>job queue, profile compose,<br/>operator requests, push"]
     orca["OrcaSlicer CLI (PR 8181)<br/>staggered_perimeters = brick layers"]
     data[("/data PVC<br/>jobs, G-code,<br/>profile overrides")]
     pg[("pgop Postgres 19<br/>uckslice-pg")]
@@ -11,22 +11,22 @@ flowchart LR
   end
   subgraph pi["Raspberry Pi 192.168.23.78 (Docker)"]
     rprox["rprox reverse proxy :80"]
-    e5["ender5 OctoPrint"]
-    a350["a350 OctoPrint"]
+    uckprint["uckprint<br/>serial owner, queue,<br/>readiness gate, cameras"]
+    octo["OctoPrint (ender5, a350)<br/>only for a released printer"]
   end
   ender["Ender 5"]
   snap["Snapmaker A350"]
 
   user --> exp
-  user -.->|"printer links (public_url)"| rprox
   exp -->|"/ (default)"| web
   exp -->|"api paths"| api
   api --> orca
   api --- data
   api --- pg
   api --- profiles
-  api ==>|"http://192.168.23.78/ender5, /a350<br/>POST /api/files/local, select=true, print=false<br/>X-Api-Key per printer"| rprox
-  rprox --> e5
-  rprox --> a350
-  e5 --- ender
-  a350 --- snap
+  api ==>|"http://192.168.23.78/print/api/v1<br/>POST /jobs (hold), PATCH hold=false + require_ready<br/>readiness, status, SSE /events; bearer upk_ token"| rprox
+  rprox --> uckprint
+  rprox -.-> octo
+  uckprint === ender
+  uckprint === snap
+  octo -.->|"release / claim"| uckprint

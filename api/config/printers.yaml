@@ -1,15 +1,11 @@
-# Printer definitions. API keys are NOT stored here; set them via PUT /api/printers/{id}
-# (stored Fernet-encrypted in the SQLite DB).
+# Printer definitions for slicing (bed, nozzles). Ids must match the printer ids in uckprint, which owns the
+# printers themselves (connection, queue, readiness); see UCKSLICE_UCKPRINT_URL.
 printers:
   - id: ender5
     name: Creality Ender 5
     bed: {x: 230, y: 225, z: 300}
-    octoprint_url: http://ender5  # docker-network address (skips the reverse proxy)
-    public_path: /ender5
     nozzles: ["0.4"]
   - id: a350
     name: Snapmaker 2.0 A350
     bed: {x: 320, y: 350, z: 325}
-    octoprint_url: http://a350
-    public_path: /a350
     nozzles: ["0.4"]

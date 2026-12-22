@@ -1,7 +1,7 @@
 {
 	"name": "uckslice",
 	"short_name": "uckslice",
-	"description": "Brick-layer slicer: upload, slice, preview G-code and send to OctoPrint.",
+	"description": "Brick-layer slicer: upload, slice, preview G-code and send to the printers.",
 	"start_url": "/",
 	"scope": "/",
 	"display": "standalone",

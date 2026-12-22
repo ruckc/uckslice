@@ -9,7 +9,6 @@
 
 	let { children } = $props();
 	const path = $derived(page.url.pathname);
-	let octoprints = $state<{ label: string; href: string }[]>([]);
 	let installable = $state(false);
 	let user = $state<AuthUser | null>(null);
 	onMount(async () => {
@@ -37,23 +36,6 @@
 		void refreshOpenRequests();
 		return poll(refreshOpenRequests);
 	});
-	onMount(async () => {
-		try {
-			const res = await fetch('/api/printers');
-			if (!res.ok) return;
-			const list = (await res.json()) as {
-				name: string;
-				public_path?: string | null;
-				public_url?: string | null;
-			}[];
-			octoprints = list
-				.filter((p) => p.public_url || p.public_path)
-				.map((p) => ({ label: p.name, href: p.public_url ?? `${p.public_path}/` }));
-		} catch {
-			/* backend unreachable: no links */
-		}
-	});
-	const octoItems = $derived(octoprints.map((o) => ({ ...o, current: false })));
 	const items = $derived([
 		{ label: 'Slice', href: '/', current: path === '/' },
 		{ label: 'Jobs', href: '/jobs', current: path.startsWith('/jobs') },
@@ -78,9 +60,6 @@
 >
 	{#snippet sidebar()}
 		<NavList label="Main" orientation="vertical" {items} />
-		{#if octoItems.length}
-			<NavList label="OctoPrint" orientation="vertical" items={octoItems} />
-		{/if}
 		{#if installable}
 			<Button size="sm" variant="minimal" onclick={promptInstall}>Install app</Button>
 		{/if}

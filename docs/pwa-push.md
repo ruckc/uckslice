@@ -42,16 +42,16 @@ Subscriptions answered with HTTP 404/410 by the push service are pruned automati
 
 | Event | Default | Source |
 |---|---|---|
-| `print_finished` | on | OctoPrint watcher |
-| `print_failed` (failed or cancelled) | on | OctoPrint watcher |
+| `print_finished` | on | uckprint events |
+| `print_failed` (failed or cancelled) | on | uckprint events |
 | `slice_finished` | on | job worker |
 | `slice_failed` | on | job worker |
-| `needs_reset` ("Ender 5 finished, clear the bed") | on | watcher, right after print end |
+| `needs_reset` ("Ender 5 finished, clear the bed") | on | uckprint events, right after print end |
 | `operator_action_requested` (caller-supplied title/body, e.g. "Ender 5: load PETG 0.4") | on | `notify()` |
-| `print_started` | off | OctoPrint watcher |
-| `print_paused` | off | OctoPrint watcher |
-| `print_resumed` | off | OctoPrint watcher |
-| `upload_done` | off | send worker (upload finished) |
+| `print_started` | off | uckprint events |
+| `print_paused` | off | uckprint events |
+| `print_resumed` | off | uckprint events |
+| `upload_done` | off | send worker (queued on hold in uckprint) |
 | `upload_failed` | on | send worker (upload failed) |
 
 ## Other modules
@@ -59,28 +59,21 @@ Subscriptions answered with HTTP 404/410 by the push service are pruned automati
 - `uckslice.notify.notify(event, payload)`: synchronous, never raises, no-op before app startup.
   `payload` keys: `title`, `body`, `url`, `tag`. Example:
   `notify("operator_action_requested", {"title": "Ender 5: load PETG 0.4"})`.
-- `OctoPrintWatcher.on_print_end(cb)` (`app.state.watcher`): `cb(printer_id, outcome)` with outcome
-  `finished`, `failed` or `cancelled`, called on the print-end transition (for a readiness gate to
-  mark a printer `needs_reset`). A raising callback is logged and ignored.
 
-## OctoPrint watcher
+## uckprint events
 
-`api/uckslice/octoprint_events.py` polls each printer's `/api/printer` and `/api/job` (stored API
-key, `X-Api-Key`) and detects started, paused, resumed, finished and failed/cancelled transitions.
-It only polls while at least one subscription exists, skips printers without a URL or key, and keeps
-the last state in SQLite (`watcher_state`) so a print that ended while uckslice was restarting is
-still reported. Unreachable printers keep their previous state.
-
-| Env | Default | |
-|---|---|---|
-| `UCKSLICE_OCTOPRINT_POLL` | `1` | `0` disables the watcher |
-| `UCKSLICE_OCTOPRINT_POLL_INTERVAL` | `10` | seconds between polls |
+`api/uckslice/uckprint_events.py` keeps one Server-Sent Events connection to uckprint's `GET /events` and turns
+`job.state` transitions into notifications: started (`starting`/`queued` to `printing`), paused, resumed, finished
+(`completed`) and failed or cancelled, each end followed by `needs_reset`. It reconnects with `Last-Event-ID`, so uckprint
+replays what was missed during a restart from its ring buffer, and backs off up to 60 s while uckprint is unreachable.
+Job names come from uckslice's own jobs (`source_ref` `uckslice:<id>`) or from uckprint. It runs only when
+`UCKSLICE_UCKPRINT_URL` and `UCKSLICE_UCKPRINT_TOKEN` are set; `UCKSLICE_UCKPRINT_EVENTS=0` disables it.
 
 ## Service worker caching
 
 App shell (built assets, static files, `/`) is precached; navigations fall back to the cached shell
 offline. `/api` is never cached except read-only `GET /api/printers`, `/api/profiles` and
-`/api/push/events` (network first). OctoPrint paths (`/ender5`, `/a350`) are never intercepted.
+`/api/push/events` (network first).
 
 ![Notifications page over plain HTTP](pwa-notifications-http.png)
 

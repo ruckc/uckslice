@@ -76,10 +76,7 @@ def mount_mcp(app) -> MCPServer:
     @asynccontextmanager
     async def lifespan(a):
         async with orig(a) as state:
-            readiness.bind(a.state.db)
-            # a finished/failed/cancelled print leaves the bed dirty: a human must reset the machine
-            a.state.watcher.on_print_end(
-                lambda printer_id, outcome: readiness.mark_needs_reset(printer_id, f"print {outcome}"))
+            readiness.bind(a.state.db)  # uckprint flips readiness to needs_reset when a print ends
             async with mcp.session_manager.run():
                 yield state
 

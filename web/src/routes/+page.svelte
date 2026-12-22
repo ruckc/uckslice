@@ -56,12 +56,12 @@
 		const r = await api.sendJob(job.id);
 		busy = false;
 		toasts.success(
-			`Uploaded and selected on OctoPrint${r.source === 'mock' ? ' (mock)' : ''}; not started`
+			`Queued on hold in uckprint${r.source === 'mock' ? ' (mock)' : ''}; not started`
 		);
 	}
 </script>
 
-<Page title="Slice" subtitle="Slice a model and push it to OctoPrint">
+<Page title="Slice" subtitle="Slice a model and send it to a printer">
 	<div class="layout">
 		<form
 			class="form"
@@ -102,10 +102,10 @@
 					disabledReason={job ? undefined : 'Slice a model first'}
 					onclick={send}
 				>
-					Send to OctoPrint
+					Send to printer
 				</Button>
 			</div>
-			<p class="note">Send uploads and selects the file only; it never starts the print.</p>
+			<p class="note">Send queues the file on hold in uckprint; it never starts the print.</p>
 		</form>
 		<PlateView bind:this={plate} {file} {bed} />
 	</div>

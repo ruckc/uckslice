@@ -8,9 +8,9 @@ from fastapi.responses import FileResponse
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from pydantic import BaseModel
 
-from . import auth, notify, octoprint, push
+from . import auth, notify, push
+from .auth import identity
 from .config import Settings
-from .crypto import SecretBox
 from .db import DB
 from .engine.base import EngineAdapter
 from .engine.orca import OrcaAdapter
@@ -19,16 +19,12 @@ from .jobs import JobQueue
 from .send_queue import SendError, SendQueue
 from .mcp import mount_mcp
 from .printer_status import router as status_router
-from .octoprint_events import OctoPrintWatcher
+from .uckprint import Uckprint
+from .uckprint_events import UckprintWatcher
 from .profile_editor import EditorError, ProfileEditor
 from .profiles import ProfileStore
 from .settings_api import router as settings_router
 from .derived import router as derived_router
-
-
-class PrinterUpdate(BaseModel):
-    octoprint_url: str | None = None
-    api_key: str | None = None  # write-only; never returned
 
 
 class FragmentBody(BaseModel):
@@ -52,7 +48,7 @@ def create_app(settings: Settings | None = None, engine: EngineAdapter | None = 
         s.data_dir.mkdir(parents=True, exist_ok=True)
         app.state.s = s
         app.state.db = DB(s.database_url)
-        app.state.box = SecretBox(s.secret_key, s.secret_file)
+        app.state.uckprint = Uckprint(s.uckprint_url, s.uckprint_token)
         app.state.printers = {p["id"]: p for p in yaml.safe_load(s.printers_file.read_text())["printers"]}
         app.state.profiles = ProfileStore(s.profiles_dir, s.profiles_override_dir)
         app.state.editor = ProfileEditor(s.profiles_dir, s.profiles_override_dir or s.data_dir / "profiles")
@@ -61,8 +57,9 @@ def create_app(settings: Settings | None = None, engine: EngineAdapter | None = 
         app.state.push = push.build_service(app.state.db, s.data_dir)
         app.state.queue.notifier = app.state.push
         notify.set_service(app.state.push)
-        app.state.watcher = OctoPrintWatcher.from_env(app.state.db, app.state.box, app.state.printers, app.state.push)
-        app.state.sender = SendQueue(app.state.db, app.state.box, app.state.printers)
+        app.state.watcher = UckprintWatcher(app.state.db, app.state.uckprint, app.state.printers, app.state.push,
+                                            enabled=s.uckprint_events)
+        app.state.sender = SendQueue(app.state.db, app.state.uckprint, app.state.printers, s.public_url)
         app.state.sender.notifier = app.state.push
         app.state.queue.start()
         app.state.sender.start()
@@ -82,12 +79,7 @@ def create_app(settings: Settings | None = None, engine: EngineAdapter | None = 
 
     def printer_view(st, pid):
         p = st.printers[pid]
-        cfg = st.db.one("SELECT * FROM printer_cfg WHERE id=?", (pid,)) or {}
-        return {"id": pid, "name": p["name"], "bed": p["bed"], "nozzles": p.get("nozzles", []),
-                "octoprint_url": cfg.get("octoprint_url") or p.get("octoprint_url"),
-                "public_path": p.get("public_path"),  # browser link to the OctoPrint UI (via the reverse proxy)
-                "public_url": p.get("public_url"),  # optional absolute link; the UI prefers it over public_path
-                "has_api_key": bool(cfg.get("api_key_enc"))}
+        return {"id": pid, "name": p["name"], "bed": p["bed"], "nozzles": p.get("nozzles", [])}
 
     def get_printer(request: Request, pid: str):
         if pid not in request.app.state.printers:
@@ -102,17 +94,6 @@ def create_app(settings: Settings | None = None, engine: EngineAdapter | None = 
     @app.get("/api/printers/{pid}")
     def printer(request: Request, pid: str = Depends(get_printer)):
         return printer_view(request.app.state, pid)
-
-    @app.put("/api/printers/{pid}")
-    def update_printer(body: PrinterUpdate, request: Request, pid: str = Depends(get_printer)):
-        st = request.app.state
-        cur = st.db.one("SELECT * FROM printer_cfg WHERE id=?", (pid,)) or {}
-        url = body.octoprint_url if body.octoprint_url is not None else cur.get("octoprint_url")
-        enc = st.box.encrypt(body.api_key) if body.api_key else cur.get("api_key_enc")
-        st.db.execute("INSERT INTO printer_cfg(id,octoprint_url,api_key_enc) VALUES(?,?,?) "
-                      "ON CONFLICT(id) DO UPDATE SET octoprint_url=excluded.octoprint_url, "
-                      "api_key_enc=excluded.api_key_enc", (pid, url, enc))
-        return printer_view(st, pid)
 
     @app.get("/api/profiles")
     def profiles(request: Request):
@@ -189,10 +170,10 @@ def create_app(settings: Settings | None = None, engine: EngineAdapter | None = 
     def get_job(jid: int, request: Request):
         return job_view(request.app.state, jid)
 
-    def enqueue_send(st, jid, pid):
-        """Validate and queue the upload (select=true, print=false ALWAYS); the worker does the HTTP."""
+    def enqueue_send(st, request, jid, pid):
+        """Validate and queue the send (a HELD uckprint job, never started); the worker does the HTTP."""
         try:
-            st.sender.enqueue(jid, pid)
+            st.sender.enqueue(jid, pid, identity.user_label(identity.request_user(request)))
         except SendError as e:
             raise HTTPException(e.status, e.message)
 
@@ -206,14 +187,14 @@ def create_app(settings: Settings | None = None, engine: EngineAdapter | None = 
     def send_job(jid: int, request: Request):
         st = request.app.state
         j = raw_job(st, jid)
-        enqueue_send(st, jid, j["printer"])
+        enqueue_send(st, request, jid, j["printer"])
         return job_view(st, jid)
 
     @app.post("/api/jobs/{jid}/resend", status_code=202)
     def resend_job(jid: int, body: ResendRequest, request: Request):
         st = request.app.state
         raw_job(st, jid)
-        enqueue_send(st, jid, body.printer)
+        enqueue_send(st, request, jid, body.printer)
         return job_view(st, jid)
 
     @app.get("/api/jobs/{jid}/gcode")

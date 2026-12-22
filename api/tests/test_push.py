@@ -3,11 +3,10 @@ import stat
 import time
 
 import httpx
-import respx
 from pywebpush import WebPushException
 
 from uckslice import push as pushmod
-from uckslice.octoprint_events import OctoPrintWatcher
+from uckslice.uckprint_events import UckprintWatcher
 
 SUB = {"endpoint": "https://push.example/abc", "keys": {"p256dh": "BPkey", "auth": "authkey"}}
 
@@ -95,56 +94,38 @@ def test_slice_events_notify_respecting_prefs(client, monkeypatch):
         assert not sent
 
 
-def test_upload_done_notifies(client, monkeypatch, tmp_path):
+def test_upload_done_notifies(client, monkeypatch, tmp_path, uckprint):
     sent = capture(monkeypatch)
     client.post("/api/push/subscribe", json={"subscription": SUB, "prefs": {"upload_done": True}})
-    client.put("/api/printers/ender5", json={"api_key": "K"})
     form = {"printer": "ender5", "nozzle": "0.4", "filament": "pla"}
     jid = client.post("/api/jobs", files={"model": ("cube.stl", b"x", "model/stl")}, data=form).json()["id"]
     wait_for(lambda: client.get(f"/api/jobs/{jid}").json()["status"] == "done")
     sent.clear()
-    with respx.mock:
-        respx.post("http://ender5/api/files/local").mock(return_value=httpx.Response(201, json={}))
-        assert client.post(f"/api/jobs/{jid}/send").status_code == 202
-        assert wait_for(lambda: any('"upload_done"' in d for _, d, _ in sent))
+    assert client.post(f"/api/jobs/{jid}/send").status_code == 202
+    assert wait_for(lambda: any('"upload_done"' in d for _, d, _ in sent))
 
 
-def test_upload_failed_notifies_by_default(client, monkeypatch):
+def test_upload_failed_notifies_by_default(client, monkeypatch, uckprint):
     sent = capture(monkeypatch)
     client.post("/api/push/subscribe", json={"subscription": SUB})
-    client.put("/api/printers/ender5", json={"api_key": "K"})
     form = {"printer": "ender5", "nozzle": "0.4", "filament": "pla"}
     jid = client.post("/api/jobs", files={"model": ("cube.stl", b"x", "model/stl")}, data=form).json()["id"]
     wait_for(lambda: client.get(f"/api/jobs/{jid}").json()["status"] == "done")
     sent.clear()
-    with respx.mock:
-        respx.post("http://ender5/api/files/local").mock(return_value=httpx.Response(500))
-        assert client.post(f"/api/jobs/{jid}/send").status_code == 202
-        assert wait_for(lambda: any('"upload_failed"' in d for _, d, _ in sent))
+    uckprint.fail_submit = httpx.Response(503, text="busy")
+    assert client.post(f"/api/jobs/{jid}/send").status_code == 202
+    assert wait_for(lambda: any('"upload_failed"' in d for _, d, _ in sent))
     assert not any('"upload_done"' in d for _, d, _ in sent)
 
 
-# --- watcher ---
-def make_watcher(client, monkeypatch, enabled=True):
+# --- watcher (uckprint GET /events) ---
+def make_watcher(client, monkeypatch):
     sent = capture(monkeypatch)
     st = client.app.state
     st.push.sync = True
     st.push._pool = None
     client.post("/api/push/subscribe", json={"subscription": SUB, "prefs": {k: True for k in pushmod.EVENTS}})
-    client.put("/api/printers/ender5", json={"api_key": "K"})
-    w = OctoPrintWatcher(st.db, st.box, st.printers, st.push, interval=0.01, enabled=enabled)
-    return w, sent
-
-
-def octo(state_flags, completion=None):
-    respx.get("http://ender5/api/printer").mock(return_value=httpx.Response(200, json={"state": {"flags": state_flags}}))
-    respx.get("http://ender5/api/job").mock(return_value=httpx.Response(200, json={
-        "job": {"file": {"name": "cube.gcode"}}, "progress": {"completion": completion}}))
-
-
-IDLE = {"operational": True, "ready": True}
-PRINTING = {"operational": True, "printing": True}
-PAUSED = {"operational": True, "paused": True, "pausing": False}
+    return UckprintWatcher(st.db, st.uckprint, st.printers, st.push), sent
 
 
 def events(sent):
@@ -152,14 +133,13 @@ def events(sent):
     return [json.loads(d)["event"] for _, d, _ in sent]
 
 
-def run(client, monkeypatch, seq):
-    w, sent = make_watcher(client, monkeypatch)
-    with respx.mock:
-        for flags, comp in seq:
-            octo(flags, comp)
-            w.poll_once()
-    w.stop()
-    return events(sent)
+def bodies(sent):
+    import json
+    return [(json.loads(d)["title"], json.loads(d)["body"]) for _, d, _ in sent]
+
+
+def state(frm, to, **kw):
+    return {"job_id": "j_1", "printer": "ender5", "from": frm, "to": to, "source_ref": "other:1", **kw}
 
 
 def test_defaults_primary_events_only(client):
@@ -168,64 +148,71 @@ def test_defaults_primary_events_only(client):
                                                   "needs_reset", "operator_action_requested", "upload_failed"}
 
 
-def test_watcher_reports_print_that_ended_during_restart(client, monkeypatch):
+def test_watcher_started_paused_resumed_finished(client, monkeypatch, uckprint):
     w, sent = make_watcher(client, monkeypatch)
-    with respx.mock:
-        octo(PRINTING, 60)
-        w.poll_once()
+    uckprint.jobs["j_1"] = {"id": "j_1", "name": "benchy"}
+    for frm, to in [("held", "queued"), ("queued", "starting"), ("starting", "printing"), ("printing", "pausing"),
+                    ("pausing", "paused"), ("paused", "printing"), ("printing", "completed")]:
+        w.handle("job.state", state(frm, to))
+    w.handle("printer.status", {"printer": "ender5"})  # ignored
+    assert events(sent) == ["print_started", "print_paused", "print_resumed", "print_finished", "needs_reset"]
+    assert bodies(sent)[0] == ("Print started on Creality Ender 5", "benchy")
+    assert bodies(sent)[-1] == ("Creality Ender 5 needs reset", "Creality Ender 5 finished: clear the bed")
+
+
+def test_watcher_cancelled_and_failed(client, monkeypatch, uckprint):
+    w, sent = make_watcher(client, monkeypatch)
+    w.handle("job.state", state("cancelling", "cancelled"))
+    w.handle("job.state", state("printing", "failed"))
+    w.handle("job.state", state("held", "cancelled"))  # never printed: nothing to clear
+    assert events(sent) == ["print_failed", "needs_reset", "print_failed", "needs_reset"]
+    assert bodies(sent)[0] == ("Print cancelled on Creality Ender 5", "print")  # unknown job -> "print"
+
+
+def test_watcher_names_uckslice_jobs_from_the_db(client, monkeypatch, uckprint):
+    w, sent = make_watcher(client, monkeypatch)
+    jid = client.app.state.db.insert("INSERT INTO jobs(printer,status,model_name) VALUES('ender5','done','cube.stl') "
+                                     "RETURNING id")
+    w.handle("job.state", state("starting", "printing", source_ref=f"uckslice:{jid}"))
+    assert bodies(sent) == [("Print started on Creality Ender 5", "cube.stl")]
+
+
+SSE = ("id: 7\nevent: job.state\n"
+       'data: {"job_id":"j_1","printer":"ender5","from":"starting","to":"printing","source_ref":"x:1"}\n\n'
+       ": ping\n\n"
+       "id: 8\nevent: job.state\n"
+       'data: {"job_id":"j_1","printer":"ender5","from":"printing","to":"completed","source_ref":"x:1"}\n\n')
+
+
+def test_watcher_follows_the_stream_and_resumes_with_last_event_id(client, monkeypatch, uckprint):
+
+    w, sent = make_watcher(client, monkeypatch)
+    seen_ids = []
+
+    def stream(request):
+        seen_ids.append(request.headers.get("last-event-id"))
+        assert request.headers["accept"] == "text/event-stream"
+        if len(seen_ids) > 1:
+            w._stop.set()
+            return httpx.Response(200, headers={"content-type": "text/event-stream"}, text="")
+        return httpx.Response(200, headers={"content-type": "text/event-stream"}, text=SSE)
+
+    uckprint.router.get(f"{uckprint.base}/events").mock(side_effect=stream)
+    w.enabled = True
+    w.start()
+    assert wait_for(lambda: len(seen_ids) >= 2, t=10)
+    w._thread.join(5)
+    assert seen_ids == [None, "8"] and w.last_id == "8"
+    assert events(sent) == ["print_started", "print_finished", "needs_reset"]
+
+
+def test_watcher_disabled_without_token_or_flag(client):
+    from uckslice.uckprint import Uckprint
     st = client.app.state
-    w2 = OctoPrintWatcher(st.db, st.box, st.printers, st.push)  # simulated restart
-    with respx.mock:
-        octo(IDLE, 100)
-        w2.poll_once()
-    assert events(sent) == ["print_finished", "needs_reset"]
-
-
-def test_watcher_started_paused_finished(client, monkeypatch):
-    assert run(client, monkeypatch, [(IDLE, None), (PRINTING, 0), (PRINTING, 50), (PAUSED, 50), (PRINTING, 50),
-                                     (PRINTING, 100), (IDLE, 100)]) == ["print_started", "print_paused",
-                                                                        "print_resumed", "print_finished", "needs_reset"]
-
-
-def test_watcher_cancelled_is_failed(client, monkeypatch):
-    assert run(client, monkeypatch, [(IDLE, None), (PRINTING, 10), (IDLE, 10)]) == ["print_started", "print_failed", "needs_reset"]
-
-
-def test_watcher_baseline_does_not_notify(client, monkeypatch):
-    assert run(client, monkeypatch, [(PRINTING, 40), (PRINTING, 41)]) == []
-
-
-def test_watcher_noop_without_key_or_subscribers(client, monkeypatch):
-    sent = capture(monkeypatch)
-    st = client.app.state
-    w = OctoPrintWatcher(st.db, st.box, st.printers, st.push)
-    with respx.mock(assert_all_called=False) as m:
-        route = m.get("http://ender5/api/printer")
-        w.poll_once()  # no subscribers
-        client.post("/api/push/subscribe", json={"subscription": SUB})
-        w.poll_once()  # subscribers but no API key
-        assert not route.called
-    assert not sent
-
-
-def test_watcher_disabled_does_not_start(client, monkeypatch):
-    w, _ = make_watcher(client, monkeypatch, enabled=False)
+    assert not UckprintWatcher(st.db, Uckprint(None, None), st.printers, st.push).enabled
+    w = UckprintWatcher(st.db, st.uckprint, st.printers, st.push, enabled=False)
     w.start()
     assert not w._thread.is_alive()
-
-
-def test_print_end_callbacks_and_needs_reset(client, monkeypatch):
-    w, sent = make_watcher(client, monkeypatch)
-    got = []
-    w.on_print_end(lambda pid, outcome: got.append((pid, outcome)))
-    w.on_print_end(lambda pid, outcome: 1 / 0)  # a bad callback must not break the watcher
-    with respx.mock:
-        for flags, comp in [(IDLE, None), (PRINTING, 5), ({"operational": True, "cancelling": True}, 5), (IDLE, 5),
-                            (PRINTING, 1), (PRINTING, 100), (IDLE, 100), (PRINTING, 1), (PRINTING, 30), (IDLE, 30)]:
-            octo(flags, comp)
-            w.poll_once()
-    assert got == [("ender5", "cancelled"), ("ender5", "finished"), ("ender5", "failed")]
-    assert events(sent).count("needs_reset") == 3
 
 
 def test_notify_module_routes_and_never_raises(client, monkeypatch):

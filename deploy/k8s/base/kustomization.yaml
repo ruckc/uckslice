@@ -16,6 +16,7 @@ configMapGenerator:
     literals:
       - UCKSLICE_PUBLIC_URL=https://slice.ruck.io
       - UCKSLICE_OIDC_PROVIDERS=google
+      - UCKSLICE_UCKPRINT_URL=http://192.168.23.78/print/api/v1   # uckprint on the Pi, behind its rprox
   - name: uckslice-printers
     files:
       - printers.yaml
