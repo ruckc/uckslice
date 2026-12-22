@@ -6,6 +6,7 @@ start_print's job (or a human in uckprint), and uckprint refuses it unless the p
 filament and nozzle. The Idempotency-Key includes jobs.send_key, a random value set per send: a retry after a restart
 reuses the uckprint job, a deliberate resend creates a new one, and job ids reused after a database reset can't collide
 with keys uckprint already holds (it keeps them permanently)."""
+import json
 import logging
 import queue
 import threading
@@ -51,6 +52,9 @@ class SendQueue:
             raise SendError(422, "unknown printer")
         if j["status"] != "done" or not j["gcode_path"] or not Path(j["gcode_path"]).is_file():
             raise SendError(409, f"job is {j['status']}, not done")
+        tool = j.get("tool") or "fdm"
+        if tool not in (self.printers[pid].get("tools") or ["fdm"]):
+            raise SendError(422, f"{self.printers[pid]['name']} has no {tool} toolhead")
         if not self.up.configured:
             raise SendError(409, "uckprint is not configured (UCKSLICE_UCKPRINT_URL / UCKSLICE_UCKPRINT_TOKEN)")
         n = self.db.execute(
@@ -77,8 +81,12 @@ class SendQueue:
                                  f"{j.get('model_name', '')} {msg[:200]}".strip(), f"/jobs/{jid}", f"upload-{jid}")
 
     def job_spec(self, j: dict, pid: str) -> dict:
-        spec = {"printer": pid, "name": Path(j["model_name"]).stem, "hold": True,
-                "requirements": {"nozzle": j["nozzle"], "filament": j["filament"]},
+        if j.get("tool") == "laser":  # uckprint: no nozzle/filament; laser_w (if the preset names one) must match
+            lz = json.loads(j.get("laser") or "{}")
+            req = {"tool": "laser", **({"laser_w": lz["laser_w"]} if lz.get("laser_w") else {})}
+        else:
+            req = {"nozzle": j["nozzle"], "filament": j["filament"]}
+        spec = {"printer": pid, "name": Path(j["model_name"]).stem, "hold": True, "requirements": req,
                 "source": {"system": "uckslice", "ref": str(j["id"])}}
         if self.public_url:
             spec["source"]["url"] = f"{self.public_url}/jobs/{j['id']}"

@@ -9,3 +9,6 @@ printers:
     name: Snapmaker 2.0 A350
     bed: {x: 320, y: 350, z: 325}
     nozzles: ["0.4"]
+    # toolheads it can take (default [fdm]); laser jobs need "laser". uckprint detects the mounted one.
+    tools: [fdm, laser]
+    laser: {area: {x: 320, y: 350}}  # work area (mm); a design larger than this is refused

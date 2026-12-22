@@ -15,7 +15,7 @@ from .common import Deps, ann
 
 MAX_MODEL_BYTES = 200 * 1024 * 1024
 SEND_WAIT_SECONDS = 60  # how long send_job_to_printer waits for the background upload
-MODEL_EXTS = {".stl", ".3mf", ".obj", ".step", ".stp"}
+MESH_EXTS = {".stl", ".3mf", ".obj", ".step", ".stp"}
 
 
 def models_dir(st) -> Path:
@@ -145,8 +145,8 @@ def register(mcp, deps: Deps) -> None:
         catalog model). Returns model_id and model_ref, either of which submit_slice_job accepts."""
         st = deps.st
         name, data = _read_model(st, model_base64, model_filename, None)
-        if Path(name).suffix.lower() not in MODEL_EXTS:
-            raise ToolError(f"unsupported model type; expected one of {sorted(MODEL_EXTS)}")
+        if Path(name).suffix.lower() not in catalog.MODEL_EXTS:
+            raise ToolError(f"unsupported model type; expected one of {sorted(catalog.MODEL_EXTS)}")
         if len(data) > MAX_MODEL_BYTES or not data:
             raise ToolError("model is empty or larger than 200 MB")
         d = models_dir(st)
@@ -176,12 +176,15 @@ def register(mcp, deps: Deps) -> None:
             if model_id is not None and not (model_base64 or model_ref):
                 cm = catalog.get_model(st.db, model_id)
                 name, src = cm["filename"], catalog.model_file(st.s.data_dir, cm)
+                if catalog.model_kind(name) != "mesh":
+                    raise ToolError(f"model {model_id} is a laser design, not a 3D model: use create_laser_job")
                 if not src.is_file():
                     raise ToolError(f"the file of model {model_id} is missing")
             else:
                 name, data = _read_model(st, model_base64, model_filename, model_ref)
-                if Path(name).suffix.lower() not in MODEL_EXTS:
-                    raise ToolError(f"unsupported model type; expected one of {sorted(MODEL_EXTS)}")
+                if Path(name).suffix.lower() not in MESH_EXTS:
+                    raise ToolError(f"unsupported model type; expected one of {sorted(MESH_EXTS)} (laser designs: "
+                                    "create_laser_job)")
                 if len(data) > MAX_MODEL_BYTES or not data:
                     raise ToolError("model is empty or larger than 200 MB")
                 if model_id is not None:

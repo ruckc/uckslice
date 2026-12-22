@@ -127,7 +127,7 @@ def wait_sent_after(client, jid, action):
 
 def test_printers_listing_has_no_octoprint_fields(client):
     ps = client.get("/api/printers").json()
-    assert set(ps[0]) == {"id", "name", "bed", "nozzles"}
+    assert set(ps[0]) == {"id", "name", "bed", "nozzles", "tools", "laser"}
     assert client.put("/api/printers/ender5", json={"api_key": "K"}).status_code == 405
 
 
@@ -291,7 +291,7 @@ def test_db_wrapper_and_migrations(settings):
     from uckslice.db import DB
     db = DB(settings.database_url)
     db.migrate()  # idempotent
-    assert [r["version"] for r in db.all("SELECT version FROM schema_migrations")] == ["0001_initial", "0002_send_status", "0003_uckprint", "0004_catalog", "0005_benchmarks", "0006_benchmark_models", "0007_job_placed", "0008_locked_folders"]
+    assert [r["version"] for r in db.all("SELECT version FROM schema_migrations")] == ["0001_initial", "0002_send_status", "0003_uckprint", "0004_catalog", "0005_benchmarks", "0006_benchmark_models", "0007_job_placed", "0008_locked_folders", "0009_laser_jobs"]
     jid = db.insert("INSERT INTO jobs(printer,status) VALUES(?,'queued') RETURNING id", ("a",))
     row = db.one("SELECT * FROM jobs WHERE id=?", (jid,))
     assert row["sent"] is False and len(row["created_at"]) == 19 and row["finished_at"] is None

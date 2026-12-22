@@ -9,7 +9,7 @@ from fastapi.responses import FileResponse
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from pydantic import BaseModel
 
-from . import auth, calibration, camera, catalog, notify, push
+from . import auth, calibration, camera, catalog, laser_api, notify, push
 from .auth import identity
 from .config import Settings
 from .db import DB
@@ -86,10 +86,12 @@ def create_app(settings: Settings | None = None, engine: EngineAdapter | None = 
     app.include_router(catalog.router)  # /api/models, /api/folders, /api/tags, /api/prints
     app.include_router(camera.router)  # /api/cameras/* (relayed from uckprint)
     app.include_router(calibration.router)  # /api/benchmarks/*
+    app.include_router(laser_api.router)  # /api/laser/*
 
     def printer_view(st, pid):
         p = st.printers[pid]
-        return {"id": pid, "name": p["name"], "bed": p["bed"], "nozzles": p.get("nozzles", [])}
+        return {"id": pid, "name": p["name"], "bed": p["bed"], "nozzles": p.get("nozzles", []),
+                "tools": p.get("tools") or ["fdm"], "laser": p.get("laser")}
 
     def get_printer(request: Request, pid: str):
         if pid not in request.app.state.printers:
@@ -151,6 +153,8 @@ def create_app(settings: Settings | None = None, engine: EngineAdapter | None = 
             raise HTTPException(422, "unknown printer")
         if model is None and model_id is None:
             raise HTTPException(422, "give a model file or a model_id")
+        if model is not None and catalog.model_kind(model.filename or "") != "mesh":
+            raise HTTPException(422, "that is a laser design, not a 3D model: make a laser job (POST /api/laser/jobs)")
         opts = prepare_job_options(request, printer, nozzle, filament, brick_layers, overrides, derived_profile)
         brick_layers = opts["brick"]
         actor = identity.user_label(identity.request_user(request))
@@ -158,6 +162,9 @@ def create_app(settings: Settings | None = None, engine: EngineAdapter | None = 
         try:
             if model_id is not None:
                 cm = catalog.get_model(st.db, model_id)
+                if catalog.model_kind(cm["filename"]) != "mesh":
+                    raise HTTPException(422, f"model {model_id} is a laser design, not a 3D model: make a laser job "
+                                             "(POST /api/laser/jobs)")
                 if model is None:
                     src = catalog.model_file(st.s.data_dir, cm)
                     if not src.is_file():

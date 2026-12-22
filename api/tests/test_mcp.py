@@ -19,6 +19,7 @@ EXPECTED = {
     "request_operator_action": dict(ow=True),
     "list_models": dict(ro=True), "get_model": dict(ro=True), "organize_model": dict(), "record_print_result": dict(),
     "list_benchmarks": dict(ro=True), "run_benchmark": dict(), "calibration_results": dict(ro=True),
+    "list_laser_presets": dict(ro=True), "create_laser_job": dict(),
 }
 INIT = {"jsonrpc": "2.0", "id": 1, "method": "initialize",
         "params": {"protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": {"name": "t", "version": "1"}}}

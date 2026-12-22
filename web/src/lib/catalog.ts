@@ -31,6 +31,8 @@ export type Model = {
 	stats: Stats;
 	/** set for calibration benchmark models (the Calibration folder) */
 	benchmark: string | null;
+	/** mesh: a 3D model to slice; vector (SVG) or raster (PNG/JPEG): a laser design */
+	kind: 'mesh' | 'vector' | 'raster';
 	created_by: string | null;
 	created_at: string;
 	updated_at: string;

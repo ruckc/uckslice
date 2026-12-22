@@ -85,7 +85,7 @@
 	});
 	$effect(() => {
 		const cur = m;
-		if (!cur) return;
+		if (!cur || cur.kind !== 'mesh') return; // designs show as an image
 		const key = `${cur.id}:${cur.sha256}`;
 		if (previewFile && previewKey === key) return;
 		previewKey = key;
@@ -258,7 +258,11 @@
 					)}{m.created_by ? ` by ${m.created_by}` : ''}
 				</p>
 				<div class="actions">
-					<Button intent="primary" href={`/models/${m.id}/slice`}>Slice this model</Button>
+					{#if m.kind === 'mesh'}
+						<Button intent="primary" href={`/models/${m.id}/slice`}>Slice this model</Button>
+					{:else}
+						<Button intent="primary" href={`/models/${m.id}/laser`}>Make a laser job</Button>
+					{/if}
 					<Button variant="tonal" href={catalogApi.fileUrl(m.id)} download={m.filename}>
 						Download
 					</Button>
@@ -289,7 +293,7 @@
 
 		<Panel title="Preview">
 			{#snippet actions()}
-				{#if printers.length > 1}
+				{#if printers.length > 1 && m?.kind === 'mesh'}
 					<Select
 						aria-label="Show on the bed of"
 						options={printers.map((p) => ({ value: p.id, label: p.name }))}
@@ -298,7 +302,13 @@
 					/>
 				{/if}
 			{/snippet}
-			<PlateView file={previewFile} bed={previewBed} fixed />
+			{#if m.kind === 'mesh'}
+				<PlateView file={previewFile} bed={previewBed} fixed />
+			{:else}
+				<div class="design">
+					<img src={catalogApi.fileUrl(m.id)} alt={`Design ${m.name}`} />
+				</div>
+			{/if}
 		</Panel>
 
 		<Panel
@@ -520,6 +530,18 @@
 		.top {
 			grid-template-columns: 1fr;
 		}
+	}
+	.design {
+		display: grid;
+		place-items: center;
+		min-height: 16rem;
+		padding: 1rem;
+		border-radius: 0.5rem;
+		background: repeating-conic-gradient(#e8ebf0 0% 25%, #ffffff 0% 50%) 0 0 / 20px 20px;
+	}
+	.design img {
+		max-width: 100%;
+		max-height: 28rem;
 	}
 	.tags {
 		display: flex;

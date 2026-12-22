@@ -24,7 +24,17 @@ from .auth import identity
 
 log = logging.getLogger("uckslice.catalog")
 
-MODEL_EXTS = {".stl", ".3mf", ".obj", ".step", ".stp", ".amf"}
+MESH_EXTS = {".stl", ".3mf", ".obj", ".step", ".stp", ".amf"}
+# laser designs: vectors (cut / line engrave) and images (raster engrave)
+VECTOR_EXTS = {".svg"}
+RASTER_EXTS = {".png", ".jpg", ".jpeg"}
+MODEL_EXTS = MESH_EXTS | VECTOR_EXTS | RASTER_EXTS
+
+
+def model_kind(filename: str) -> str:
+    """mesh (sliced for FDM), vector or raster (laser designs)."""
+    ext = Path(filename).suffix.lower()
+    return "vector" if ext in VECTOR_EXTS else "raster" if ext in RASTER_EXTS else "mesh"
 MAX_MODEL_BYTES = 200 * 1024 * 1024
 ENDED = ("completed", "failed", "cancelled")
 TAG_RE = re.compile(r"^[\w][\w .+#/-]{0,39}$")
@@ -319,6 +329,7 @@ def _stats(db, col: str, val) -> dict:
 def model_view(db, m: dict) -> dict:
     return {**{k: m[k] for k in ("id", "name", "filename", "sha256", "size_bytes", "folder_id", "notes",
                                  "created_by", "created_at", "updated_at")}, "benchmark": m.get("benchmark"),
+            "kind": model_kind(m["filename"]),
             "tags": [r["tag"] for r in db.all("SELECT tag FROM model_tags WHERE model_id=? ORDER BY tag", (m["id"],))],
             "folder_path": folder_path(db, m["folder_id"]),
             "versions": db.one("SELECT count(*) AS n FROM jobs WHERE model_id=? AND status='done'", (m["id"],))["n"],

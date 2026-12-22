@@ -205,6 +205,9 @@ def status_view(pid: str, p: dict) -> dict:
                      "time_left_s": prog.get("remaining_s"), "layer": prog.get("layer"), "z_mm": prog.get("z_mm")},
         "queue": p.get("queue") or {},
         "camera_ids": p.get("camera_ids") or [],
+        # laser-capable printers: the mounted toolhead {tool, name, laser_w, output_on, focus_height_mm} and the
+        # enclosure {door_open}, as uckprint detects them (null until the printer is connected)
+        "toolhead": p.get("toolhead"), "enclosure": p.get("enclosure"),
     }
 
 

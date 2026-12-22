@@ -223,6 +223,9 @@
 	// --- drag and drop: folders and models onto folders (or Unfiled) ----------------------------------------------
 	const isFolder = (n: TreeNode) => n.id.startsWith('f:');
 	const isModel = (n: TreeNode) => n.id.startsWith('m:');
+	/** 3D models go to the slicer, laser designs (SVG, PNG, JPEG) to the laser page */
+	const workHref = (m: Pick<Model, 'id' | 'kind'>) =>
+		`/models/${m.id}/${m.kind === 'mesh' ? 'slice' : 'laser'}`;
 	/** uckslice's own: the Calibration folder and the benchmark models in it can't be moved */
 	const locked = (n: TreeNode) =>
 		isFolder(n) ? !!(n.data as FolderNode).locked : isModel(n) && !!(n.data as Model).benchmark;
@@ -266,7 +269,7 @@
 				toasts.danger(e instanceof Error ? e.message : String(e));
 			}
 		}
-		if (files.length === 1 && last) await goto(`/models/${last.id}/slice`);
+		if (files.length === 1 && last) await goto(workHref(last));
 		else await refresh();
 	}
 
@@ -369,8 +372,8 @@
 			{/if}
 			<FileUpload
 				label={`Add models to “${view === 'all' ? 'Unfiled' : title}”`}
-				hint="STL, 3MF, OBJ, STEP or AMF. One file opens in the slicer; the same file twice is kept once"
-				accept=".stl,.3mf,.obj,.step,.stp,.amf"
+				hint="3D models (STL, 3MF, OBJ, STEP, AMF) or laser designs (SVG, PNG, JPEG). One file opens in the slicer or the laser page; the same file twice is kept once"
+				accept=".stl,.3mf,.obj,.step,.stp,.amf,.svg,.png,.jpg,.jpeg"
 				multiple
 				list={false}
 				{onfiles}
@@ -385,6 +388,7 @@
 					{#snippet cell(row, column, text)}
 						{#if column.key === 'name'}
 							<a href={`/models/${row.id}`}>{row.name}</a>
+							{#if row.kind !== 'mesh'}<Badge intent="warning">laser</Badge>{/if}
 							{#if row.benchmark}<Badge intent="primary">
 									{BENCH_NAMES[row.benchmark] ?? 'benchmark'}
 								</Badge>{/if}
@@ -403,7 +407,9 @@
 						{:else if column.key === 'updated_at'}
 							{fmtTime(row.updated_at)}
 						{:else if column.key === 'id'}
-							<Button size="sm" variant="tonal" href={`/models/${row.id}/slice`}>Slice</Button>
+							<Button size="sm" variant="tonal" href={workHref(row)}>
+								{row.kind === 'mesh' ? 'Slice' : 'Laser'}
+							</Button>
 						{:else}
 							{text}
 						{/if}

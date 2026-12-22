@@ -22,7 +22,8 @@ schema: migration `0004_catalog.sql`.
   the bed by Orca.
 - Jobs from before the catalog are catalogued once at startup (`catalog.backfill`).
 - The model page shows a 3D preview of the file on a printer's bed (pick the printer in the panel's title bar).
-- Accepted: `.stl .3mf .obj .step .stp .amf`, up to 200 MB.
+- Accepted: `.stl .3mf .obj .step .stp .amf` (3D models, sliced) and `.svg .png .jpg .jpeg` (laser designs, see
+  [laser.md](laser.md)), up to 200 MB. `kind` on a model says which: `mesh`, `vector` or `raster`.
 
 ## Folders and tags
 

@@ -7,11 +7,19 @@
 	import JobLog from '../../../lib/jobs/JobLog.svelte';
 	import { isActive, jobsApi, type ApiJob } from '../../../lib/jobs';
 	import { BENCH_NAMES } from '../../../lib/benchmarks';
+	import LaserPathView from '../../../lib/LaserPathView.svelte';
+	import { fmtDuration, gcodeSegments, type LaserRun } from '../../../lib/laser';
 
 	const id = $derived(page.params.id ?? '');
 	let job = $state<ApiJob | null>(null);
 	let printers = $state<{ id: string; name: string }[]>([]);
 	let gcode = $state<string | null>(null);
+	// laser jobs (tool=laser): jobs.laser
+	const laserRun = $derived(
+		job && (job as ApiJob & { tool?: string }).tool === 'laser'
+			? ((job as ApiJob & { laser?: LaserRun }).laser ?? null)
+			: null
+	);
 	let error = $state('');
 
 	async function load() {
@@ -73,10 +81,30 @@
 				</Badge>
 			{/if}
 			{#if job.brick_layers}<Badge>brick layers</Badge>{/if}
+			{#if laserRun}<Badge intent="warning">laser</Badge>{/if}
 			{#if job.model_id}<a href={`/models/${job.model_id}`}>catalog model</a>{/if}
 			{#if job.slicer_version}<span class="muted">{job.slicer_version}</span>{/if}
 			<JobActions {job} {printers} onchange={load} ondeleted={() => goto('/jobs')} />
 		</div>
+		{#if laserRun}
+			<section class="bench" aria-label="Laser job">
+				<h2>Laser: {laserRun.preset?.name ?? 'custom settings'}</h2>
+				<p>
+					{laserRun.mode === 'vector' ? 'Vector' : 'Raster'} · power {laserRun.params.power_pct} % · {laserRun
+						.params.speed} mm/min · {laserRun.params.passes} pass{laserRun.params.passes === 1
+						? ''
+						: 'es'}{laserRun.laser_w ? ` · ${laserRun.laser_w} W module` : ''} · size {laserRun.summary.size_mm[0].toFixed(
+						1
+					)} × {laserRun.summary.size_mm[1].toFixed(1)} mm · about {fmtDuration(
+						laserRun.summary.estimated_s
+					)}
+				</p>
+				<p class="muted">
+					Placed with the design's {laserRun.anchor === 'center' ? 'center' : 'bottom-left corner'} on
+					the work origin: set the origin and the focus at the machine before releasing it.
+				</p>
+			</section>
+		{/if}
 		{#if job.benchmark}
 			<section class="bench" aria-label="Calibration run">
 				<h2>Calibration: {BENCH_NAMES[job.benchmark.key] ?? job.benchmark.key}</h2>
@@ -103,7 +131,11 @@
 		{/if}
 		{#if job.status === 'done'}
 			{#if gcode}
-				<GcodeViewer text={gcode} />
+				{#if laserRun}
+					<LaserPathView segments={gcodeSegments(gcode)} />
+				{:else}
+					<GcodeViewer text={gcode} />
+				{/if}
 			{:else}
 				<Spinner />
 			{/if}

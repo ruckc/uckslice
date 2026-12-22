@@ -2,14 +2,17 @@
 
 Vectors become G0 travel + M3 (laser on) + G1 cuts + M5 (off) per path, repeated for each pass.
 Raster images become left/right scan lines; each run of equal power is one M3 S<power> + G1.
-Coordinates are millimetres with Y up (the SVG's Y axis is flipped), placed on the bed like the FDM plate:
-centred at (x, y), defaulting to the bed centre. Nothing here talks to a printer.
+Coordinates are millimetres with Y up (the SVG's Y axis is flipped), relative to the laser's work origin: the point
+set on the machine before the job (Snapmaker: jog the head there and set it as origin). `anchor` says where the
+design sits on that origin: its centre (default) or its bottom-left corner. Only the design's size is checked against
+the work area; where it lands on the bed depends on the origin. Nothing here talks to a printer.
 """
 
 from __future__ import annotations
 
 import io
 import math
+import re
 from dataclasses import dataclass
 
 Point = tuple[float, float]
@@ -117,15 +120,18 @@ def bounds(polys: list[Polyline]) -> tuple[float, float, float, float]:
     return min(xs), min(ys), max(xs), max(ys)
 
 
+ANCHORS = ("center", "bottom-left")
+
+
 def place_polylines(
     polys: list[Polyline],
-    bed: tuple[float, float],
-    x: float | None = None,
-    y: float | None = None,
+    area: tuple[float, float],
+    anchor: str = "center",
     rot_z: float = 0.0,
     scale: float = 1.0,
 ) -> list[Polyline]:
-    """Scale, rotate about Z (degrees) and centre at (x, y), default the bed centre; refuse what leaves the bed."""
+    """Scale, rotate about Z (degrees) and put the design on the work origin by `anchor`; refuse a design larger
+    than the work area."""
     if scale <= 0:
         raise LaserError("scale must be positive")
     c, s = math.cos(math.radians(rot_z)), math.sin(math.radians(rot_z))
@@ -136,32 +142,34 @@ def place_polylines(
         for pl in polys
     ]
     tx0, ty0, tx1, ty1 = bounds(turned)
-    tcx, tcy = (tx0 + tx1) / 2, (ty0 + ty1) / 2
-    ox = bed[0] / 2 if x is None else x
-    oy = bed[1] / 2 if y is None else y
-    placed = [[(px - tcx + ox, py - tcy + oy) for px, py in pl] for pl in turned]
-    _check_on_bed(bounds(placed), bed)
-    return placed
+    _check_size(tx1 - tx0, ty1 - ty0, area)
+    dx, dy = _anchor_shift(anchor, tx0, ty0, tx1, ty1)
+    return [[(px + dx, py + dy) for px, py in pl] for pl in turned]
 
 
-def _check_on_bed(b: tuple[float, float, float, float], bed: tuple[float, float]) -> None:
-    x0, y0, x1, y1 = b
-    if x0 < -0.5 or y0 < -0.5 or x1 > bed[0] + 0.5 or y1 > bed[1] + 0.5:
-        raise LaserError(
-            f"the design doesn't fit on the bed there: {x0:.1f},{y0:.1f} to {x1:.1f},{y1:.1f} "
-            f"on a {bed[0]:g} x {bed[1]:g} bed"
-        )
+def _anchor_shift(anchor: str, x0: float, y0: float, x1: float, y1: float) -> tuple[float, float]:
+    if anchor == "center":
+        return -(x0 + x1) / 2, -(y0 + y1) / 2
+    if anchor == "bottom-left":
+        return -x0, -y0
+    raise LaserError(f"anchor must be one of {', '.join(ANCHORS)}")
+
+
+def _check_size(w: float, h: float, area: tuple[float, float]) -> None:
+    if w > area[0] + 0.5 or h > area[1] + 0.5:
+        raise LaserError(f"the design is {w:.1f} x {h:.1f} mm, larger than the {area[0]:g} x {area[1]:g} mm work area")
 
 
 # ---------------------------------------------------------------- G-code
 
 
-def _header(params: LaserParams, kind: str, b: tuple[float, float, float, float]) -> list[str]:
+def _header(params: LaserParams, kind: str, b: tuple[float, float, float, float], anchor: str) -> list[str]:
     x0, y0, x1, y1 = b
     lines = [
         ";uckslice laser",
         ";tool: laser",
         f";mode: {kind}",
+        f";origin: work origin, design {anchor}",
         f";power_pct: {params.power_pct:g}",
         f";speed: {params.speed:g}",
         f";passes: {params.passes}",
@@ -179,9 +187,9 @@ def _f(v: float) -> str:
     return f"{v:.3f}".rstrip("0").rstrip(".") or "0"
 
 
-def vector_gcode(polys: list[Polyline], params: LaserParams) -> str:
+def vector_gcode(polys: list[Polyline], params: LaserParams, anchor: str = "center") -> str:
     params.check()
-    out = _header(params, "vector", bounds(polys))
+    out = _header(params, "vector", bounds(polys), anchor)
     out.append(f"G0 F{params.travel_speed:g}")
     order = _nearest_order(polys)
     for n in range(params.passes):
@@ -223,12 +231,11 @@ def _nearest_order(polys: list[Polyline]) -> list[Polyline]:
 def raster_gcode(
     image: bytes,
     params: LaserParams,
-    bed: tuple[float, float],
+    area: tuple[float, float],
     width_mm: float,
-    x: float | None = None,
-    y: float | None = None,
+    anchor: str = "center",
 ) -> str:
-    """Engrave a raster image `width_mm` wide (height from the aspect ratio), centred at (x, y).
+    """Engrave a raster image `width_mm` wide (height from the aspect ratio), put on the work origin by `anchor`.
 
     Dark pixels burn: power fraction = 1 - luminance (alpha counts as white). Scan lines alternate direction.
     """
@@ -248,18 +255,17 @@ def raster_gcode(
     bg = Image.new("RGBA", img.size, (255, 255, 255, 255))
     grey = Image.alpha_composite(bg, img).convert("L")
     height_mm = width_mm * grey.height / grey.width
+    _check_size(width_mm, height_mm, area)
     cols = max(1, round(width_mm / params.line_interval))
     rows = max(1, round(height_mm / params.line_interval))
     if cols * rows > 25_000_000:
         raise LaserError("the image is too large at that line interval")
     grey = grey.resize((cols, rows), Image.Resampling.LANCZOS)
-    ox = (bed[0] / 2 if x is None else x) - width_mm / 2
-    oy = (bed[1] / 2 if y is None else y) - height_mm / 2
+    ox, oy = _anchor_shift(anchor, 0, 0, width_mm, height_mm)
     b = (ox, oy, ox + width_mm, oy + height_mm)
-    _check_on_bed(b, bed)
     px = grey.load()
     step = width_mm / cols
-    out = _header(params, "raster", b)
+    out = _header(params, "raster", b, anchor)
     out.append(f";line_interval: {params.line_interval:g}")
     for n in range(params.passes):
         out.append(f";pass {n + 1}")
@@ -310,3 +316,56 @@ def _runs(levels: list[float]) -> list[tuple[int, int, float]]:
     while runs and runs[0][2] == 0:
         runs.pop(0)
     return runs
+
+
+# ---------------------------------------------------------------- summary (preview and job metadata)
+_WORD = re.compile(r"([XYFS])(-?[\d.]+)")
+
+
+def summarize(gcode: str, max_segments: int = 40_000) -> dict:
+    """Walk the G-code: burn segments [x0, y0, x1, y1, power 0-1] for drawing (at most `max_segments`), the burn
+    bounds and size, burn and travel lengths, and an estimated time from the feed rates (acceleration ignored)."""
+    x = y = 0.0
+    feed = {"G0": 3000.0, "G1": 1000.0}
+    s_on, s_max = 0, 255
+    secs = burn = travel = 0.0
+    segs: list[list[float]] = []
+    bx0 = by0 = math.inf
+    bx1 = by1 = -math.inf
+    n_burns = 0
+    for line in gcode.splitlines():
+        if not line or line[0] == ";":
+            continue
+        cmd = line.split(" ", 1)[0]
+        words = dict(_WORD.findall(line))
+        if cmd == "M3":
+            s_on = int(float(words.get("S", s_max)))
+        elif cmd == "M5":
+            s_on = 0
+        elif cmd in ("G0", "G1"):
+            if "F" in words:
+                feed[cmd] = float(words["F"])
+            nx, ny = float(words.get("X", x)), float(words.get("Y", y))
+            d = math.hypot(nx - x, ny - y)
+            if d:
+                secs += d / feed[cmd] * 60
+                if cmd == "G1" and s_on > 0:
+                    burn += d
+                    n_burns += 1
+                    bx0, by0 = min(bx0, x, nx), min(by0, y, ny)
+                    bx1, by1 = max(bx1, x, nx), max(by1, y, ny)
+                    if len(segs) < max_segments:
+                        segs.append([round(x, 3), round(y, 3), round(nx, 3), round(ny, 3), round(s_on / s_max, 3)])
+                else:
+                    travel += d
+            x, y = nx, ny
+    has = n_burns > 0
+    return {
+        "bounds": [bx0, by0, bx1, by1] if has else None,
+        "size_mm": [round(bx1 - bx0, 2), round(by1 - by0, 2)] if has else [0, 0],
+        "burn_mm": round(burn, 1),
+        "travel_mm": round(travel, 1),
+        "estimated_s": round(secs),
+        "segments": segs,
+        "truncated": n_burns > len(segs),
+    }

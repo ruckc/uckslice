@@ -72,6 +72,11 @@ slicer keeps its position and orientation instead of arranging it.
 `folders.locked`: a folder uckslice manages (Calibration): no rename, move, delete or subfolders, and no models moved
 or uploaded in or out by users.
 
+## Laser jobs (0009)
+
+`jobs.tool` (`fdm` or `laser`, sent to uckprint as `requirements.tool`) and `jobs.laser` (JSON: mode, preset, params,
+placement, summary) for G-code uckslice generates from a design; see [laser.md](laser.md).
+
 ## Tests
 
 `pytest` needs a real Postgres. Set `UCKSLICE_TEST_DATABASE_URL` (admin URL, e.g.

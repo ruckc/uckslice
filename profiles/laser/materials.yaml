@@ -1,0 +1,97 @@
+# Laser material presets: starting points for the Snapmaker 2.0 laser modules, picked per module power (laser_w).
+# _status unverified: none of these has been burned on our machine yet. Run a test on scrap first and adjust;
+# focus is set on the machine (there is no G-code for it). power_pct is the share of full power (M3 S0-255),
+# speed is mm/min while burning, line_interval is the raster's distance between scan lines.
+_status: unverified
+presets:
+  # --- 10 W module ------------------------------------------------------------------------------------------------
+  - id: 10w-plywood-3mm-cut
+    name: Plywood 3 mm, cut
+    laser_w: 10
+    mode: vector
+    power_pct: 100
+    speed: 240
+    passes: 2
+  - id: 10w-basswood-3mm-cut
+    name: Basswood 3 mm, cut
+    laser_w: 10
+    mode: vector
+    power_pct: 100
+    speed: 300
+    passes: 1
+  - id: 10w-wood-line-engrave
+    name: Wood, line engrave
+    laser_w: 10
+    mode: vector
+    power_pct: 40
+    speed: 1500
+    passes: 1
+  - id: 10w-wood-image-engrave
+    name: Wood, image engrave
+    laser_w: 10
+    mode: raster
+    power_pct: 50
+    speed: 3000
+    passes: 1
+    line_interval: 0.1
+  - id: 10w-cardboard-2mm-cut
+    name: Cardboard 2 mm, cut
+    laser_w: 10
+    mode: vector
+    power_pct: 80
+    speed: 600
+    passes: 1
+  - id: 10w-leather-engrave
+    name: Leather, engrave
+    laser_w: 10
+    mode: raster
+    power_pct: 30
+    speed: 2500
+    passes: 1
+    line_interval: 0.1
+  - id: 10w-black-acrylic-3mm-cut
+    name: Black acrylic 3 mm, cut (not clear acrylic)
+    laser_w: 10
+    mode: vector
+    power_pct: 100
+    speed: 120
+    passes: 3
+  - id: 10w-anodized-aluminium-mark
+    name: Anodized aluminium, mark
+    laser_w: 10
+    mode: raster
+    power_pct: 100
+    speed: 1000
+    passes: 1
+    line_interval: 0.08
+  # --- 1.6 W module -----------------------------------------------------------------------------------------------
+  - id: 1w6-wood-line-engrave
+    name: Wood, line engrave
+    laser_w: 1.6
+    mode: vector
+    power_pct: 100
+    speed: 600
+    passes: 1
+  - id: 1w6-wood-image-engrave
+    name: Wood, image engrave
+    laser_w: 1.6
+    mode: raster
+    power_pct: 100
+    speed: 1500
+    passes: 1
+    line_interval: 0.1
+  - id: 1w6-paper-cut
+    name: Paper / thin card, cut
+    laser_w: 1.6
+    mode: vector
+    power_pct: 100
+    speed: 300
+    passes: 2
+  - id: 1w6-leather-engrave
+    name: Leather, engrave
+    laser_w: 1.6
+    mode: raster
+    power_pct: 80
+    speed: 1000
+    passes: 1
+    line_interval: 0.1
