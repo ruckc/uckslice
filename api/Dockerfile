@@ -3,25 +3,40 @@
 # plus the Python API and the baked-in profiles. Build context is the repo root:
 #   docker build -f api/Dockerfile -t uckslice-api .
 ARG ORCA_IMAGE=ghcr.io/ruckc/uckslice-orca:latest
-FROM ${ORCA_IMAGE}
+FROM ${ORCA_IMAGE} AS orca
+
+# Stand-ins for WebKitGTK and GStreamer, made for this engine's binary (engine/orca/gen-stubs.sh): orca-slicer links
+# them for the desktop app's web panels and camera view, the slicer CLI never calls them. The real libraries are
+# installed here only to read their symbols; the image ships neither. (GStreamer sets a file capability on
+# gst-ptp-helper, which enzarb's builder can't handle: strip it in the same layer.)
+FROM ubuntu:24.04 AS orca-stubs
+ARG DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends binutils gcc libc6-dev libcap2-bin \
+      libwebkit2gtk-4.1-0 libgstreamer1.0-0 libgstreamer-plugins-base1.0-0 \
+    && (getcap -r / 2>/dev/null | sed 's/ [^ ]*$//' | xargs -r -d '\n' -n1 setcap -r) \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=orca /opt/orca/bin/orca-slicer /tmp/orca-slicer
+COPY engine/orca/gen-stubs.sh /usr/local/bin/
+RUN gen-stubs.sh /tmp/orca-slicer /out/stubs \
+      libwebkit2gtk-4.1.so.0 libjavascriptcoregtk-4.1.so.0 libgstreamer-1.0.so.0 libgstbase-1.0.so.0 libgstvideo-1.0.so.0
+
+FROM orca
+COPY --from=orca-stubs /out/stubs /opt/orca/stubs
 # recorded on every slice job (catalog: which slicer build made this G-code); CI passes the engine digest
 ARG ORCA_IMAGE
 ENV UCKSLICE_ENGINE_IMAGE=${ORCA_IMAGE}
 ARG DEBIAN_FRONTEND=noninteractive
 ARG UPGRADE_EPOCH=unset
-# The published engine image lacks GStreamer/WebKit (purging libcap2-bin there removed them), so install them here.
-# libgstreamer1.0-0 depends on libcap2-bin and sets file capabilities on gst-ptp-helper; enzarb's builder cannot pull
-# layers with file capabilities, so strip them in the same layer. Never purge libcap2-bin. The ldd check fails the build
-# if any library Orca needs is missing.
+# WebKitGTK and GStreamer are stand-ins (orca-stubs above), so neither is installed: the check fails the build if
+# either comes back or if any library or symbol Orca needs is missing (the binary is BIND_NOW).
 # apt-get upgrade takes Ubuntu security updates (UPGRADE_EPOCH, the UTC date from CI, reruns it daily despite the layer
 # cache). /opt/orca/resources/web holds the desktop GUI's HTML pages and bundled JS (swiper etc.); headless --slice never
 # loads it, so it is removed to drop those packages' CVEs.
 RUN echo "upgrade epoch ${UPGRADE_EPOCH}" && apt-get update && apt-get upgrade -y --no-install-recommends \
     && apt-get install -y --no-install-recommends python3 python3-venv ca-certificates \
-      libgstreamer1.0-0 libgstreamer-plugins-base1.0-0 libwebkit2gtk-4.1-0 libcap2-bin \
-    && (getcap -r / 2>/dev/null | sed 's/ [^ ]*$//' | xargs -r -d '\n' -n1 setcap -r) \
-    && test -z "$(getcap -r / 2>/dev/null)" \
-    && ldd /opt/orca/bin/orca-slicer > /tmp/ldd.txt && ! grep 'not found' /tmp/ldd.txt && rm /tmp/ldd.txt \
+    && echo /opt/orca/stubs > /etc/ld.so.conf.d/orca-stubs.conf && ldconfig \
+    && ! dpkg -l | grep -iE '^ii +(libwebkit|libjavascriptcore|libgstreamer|gstreamer)' \
+    && ldd -r /opt/orca/bin/orca-slicer > /tmp/ldd.txt 2>&1 && ! grep -E 'not found|undefined symbol' /tmp/ldd.txt && rm /tmp/ldd.txt \
     && rm -rf /opt/orca/resources/web \
     && rm -rf /var/lib/apt/lists/* && python3 -m venv /opt/venv
 ENV PATH=/opt/venv/bin:$PATH
