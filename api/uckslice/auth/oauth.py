@@ -18,9 +18,9 @@ import httpx
 import jwt
 from mcp.server.auth.provider import (AccessToken, AuthorizationCode, AuthorizationParams, AuthorizeError,
                                       RefreshToken, RegistrationError, TokenError)
-from mcp.shared.auth import OAuthClientInformationFull, OAuthToken
+from mcp.shared.auth import InvalidRedirectUriError, OAuthClientInformationFull, OAuthToken
+from pydantic import AnyUrl
 
-from .. import tokens
 from . import identity
 from .config import ALL_SCOPES, AuthConfig
 from .oidc import OIDCError
@@ -55,6 +55,22 @@ def is_cimd_id(client_id: str) -> bool:
         and not u.username and not u.password
 
 
+class CIMDClient(OAuthClientInformationFull):
+    """A client from its metadata document. Loopback redirect URIs match on any port (RFC 8252 section 7.3): native
+    clients such as Claude Code list `http://localhost/callback` and listen on a free port."""
+
+    def validate_redirect_uri(self, redirect_uri: AnyUrl | None) -> AnyUrl:
+        if redirect_uri is not None and redirect_uri not in (self.redirect_uris or []):
+            u = urlsplit(str(redirect_uri))
+            if u.scheme == "http" and u.hostname in LOOPBACK:
+                for r in self.redirect_uris or []:
+                    v = urlsplit(str(r))
+                    if (v.scheme, v.hostname, v.path or "/", v.query) == (u.scheme, u.hostname, u.path or "/", u.query):
+                        return redirect_uri
+            raise InvalidRedirectUriError(f"Redirect URI '{redirect_uri}' not registered for client")
+        return super().validate_redirect_uri(redirect_uri)
+
+
 def h(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
@@ -82,20 +98,17 @@ class UckOAuthProvider:
     def db(self):
         return self.app.state.db
 
-    # ---- clients: Client ID Metadata Documents (client_id is an https URL that serves the metadata) ----
-    # Dynamic registration (RFC 7591) is disabled; rows already in oauth_clients keep working.
+    # ---- clients: Client ID Metadata Documents only (client_id is an https URL that serves the metadata) ----
+    # There is no dynamic registration (RFC 7591): any other client_id is unknown.
     _cimd: dict = {}
 
     def client_sync(self, client_id: str) -> OAuthClientInformationFull | None:
-        if is_cimd_id(client_id):
-            hit = self._cimd.get(client_id)
-            return hit[1] if hit and hit[0] > time.time() else None
-        row = self.db.one("SELECT info FROM oauth_clients WHERE client_id=?", (client_id,))
-        return OAuthClientInformationFull.model_validate_json(row["info"]) if row else None
+        hit = self._cimd.get(client_id) if is_cimd_id(client_id) else None
+        return hit[1] if hit and hit[0] > time.time() else None
 
     async def get_client(self, client_id: str):
         if not is_cimd_id(client_id):
-            return self.client_sync(client_id)
+            return None
         hit = self._cimd.get(client_id)
         if hit and hit[0] > time.time():
             return hit[1]
@@ -135,26 +148,14 @@ class UckOAuthProvider:
         req = set((doc.get("scope") or "").split())
         if req - set(ALL_SCOPES):
             raise ValueError("unknown scopes")
-        return OAuthClientInformationFull(
+        return CIMDClient(
             client_id=client_id, client_name=str(doc.get("client_name") or client_id)[:100], redirect_uris=uris,
             token_endpoint_auth_method="none", grant_types=["authorization_code", "refresh_token"],
             response_types=["code"], scope=" ".join(sorted(req)) or " ".join(ALL_SCOPES))
 
     async def register_client(self, client_info: OAuthClientInformationFull) -> None:
-        if not client_info.redirect_uris:
-            raise RegistrationError("invalid_redirect_uri", "at least one redirect URI is required")
-        for u in client_info.redirect_uris:
-            check_redirect_uri(str(u))
-        req = set((client_info.scope or "").split())
-        if req - set(ALL_SCOPES):
-            raise RegistrationError("invalid_client_metadata", f"unknown scopes: {sorted(req - set(ALL_SCOPES))}")
-        client_info.scope = " ".join(sorted(req)) or " ".join(ALL_SCOPES)
-        if "authorization_code" not in client_info.grant_types:
-            raise RegistrationError("invalid_client_metadata", "authorization_code grant is required")
-        if (self.db.one("SELECT COUNT(*) AS n FROM oauth_clients") or {"n": 0})["n"] >= MAX_CLIENTS:
-            raise RegistrationError("invalid_client_metadata", "too many registered clients")
-        self.db.execute("INSERT INTO oauth_clients(client_id, info) VALUES(?,?)",
-                        (client_info.client_id, client_info.model_dump_json()))
+        raise RegistrationError("invalid_client_metadata", "dynamic client registration is not supported: use a "
+                                "client ID metadata document (https client_id URL)")
 
     # ---- authorization (login + consent happen in /auth/consent) ----
     async def authorize(self, client: OAuthClientInformationFull, params: AuthorizationParams) -> str:
@@ -237,13 +238,6 @@ class UckOAuthProvider:
     # ---- resource server side: every bearer presented to /mcp ----
     async def load_access_token(self, token: str) -> AccessToken | None:
         res = self.cfg.mcp_resource
-        if token.startswith("uck_"):  # static personal access token
-            rec = tokens.lookup_token(self.db, token)
-            if not rec:
-                return None
-            return AccessToken(token=token, client_id=f"token:{rec['id']}", scopes=rec["scopes"] or list(ALL_SCOPES),
-                               resource=res, subject=f"token:{rec['id']}",
-                               claims={"iss": self.cfg.public_url, "kind": "static", "token_name": rec["name"]})
         if token.startswith("uckat_"):
             row = self.db.one("SELECT * FROM oauth_tokens WHERE token_hash=? AND kind='access' AND revoked=FALSE",
                               (h(token),))

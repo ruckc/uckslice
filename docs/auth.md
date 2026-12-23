@@ -79,7 +79,7 @@ the origin of `UCKSLICE_PUBLIC_URL`. The web app adds the header in `web/src/lib
 the OAuth endpoints.
 
 Push subscriptions (`push_sub_users`) and operator requests (`operator_request_users`) record the user or MCP
-principal. Token management (`/api/tokens`) needs a logged-in user; there is no admin-token fallback.
+principal.
 
 ## MCP: uckslice is the OAuth 2.1 authorization server
 
@@ -90,7 +90,7 @@ audience is the client id. So users sign in upstream through the web session, an
 |---|---|
 | `/.well-known/oauth-protected-resource` and `/.well-known/oauth-protected-resource/mcp` | RFC 9728; `authorization_servers` is uckslice itself |
 | `/.well-known/oauth-authorization-server` | RFC 8414 metadata |
-| client identity | **CIMD** (OAuth Client ID Metadata Documents): `client_id` is an https URL serving JSON (`client_id` equal to that URL, `client_name`, `redirect_uris`, `token_endpoint_auth_method: none`). uckslice fetches it (5 s, 32 KiB, no redirects, public IPs only, cached 1 h). Redirect URIs must be `https`, loopback `http`, or a private-use scheme (`cursor://`). There is **no** `/register`; the metadata advertises `client_id_metadata_document_supported`. |
+| client identity | **CIMD** (OAuth Client ID Metadata Documents): `client_id` is an https URL serving JSON (`client_id` equal to that URL, `client_name`, `redirect_uris`, `token_endpoint_auth_method: none`). uckslice fetches it (5 s, 32 KiB, no redirects, public IPs only, cached 1 h). Redirect URIs must be `https`, loopback `http`, or a private-use scheme (`cursor://`); a loopback redirect matches on any port (RFC 8252 7.3: Claude Code lists `http://localhost/callback` and listens on a free port). There is **no** `/register` and no other kind of client; the metadata advertises `client_id_metadata_document_supported` and only `none` client authentication (public clients with PKCE). |
 | `GET /authorize` | authorization code, **PKCE S256 only**, `resource` must be `<PUBLIC_URL>/mcp`. Sends the browser to `/auth/consent` |
 | `/auth/consent` | requires the upstream login, shows the client name, redirect host and the scopes; Approve/Deny (CSRF-protected) |
 | `POST /token` | `authorization_code` and `refresh_token`. Refresh tokens rotate; presenting an already-used refresh token or code revokes the whole token family |
@@ -112,8 +112,9 @@ Scopes do not imply each other. A removed user keeps working until their access 
 token is revoked (revoke the client with `/revoke`, or delete the rows in `oauth_tokens`); allow rules are evaluated at
 login.
 
-Static personal access tokens (`uck_...`) still work as the automation fallback. They can only be created by a logged-in
-user (Tokens page in the avatar menu, or `POST /api/tokens {"name":..., "scopes":[...]}`; omitted scopes = all).
+There are no static tokens: MCP clients sign in with OAuth. The **MCP** page (avatar menu) lists the apps the logged-in
+user connected (`GET /api/mcp/clients`: client, scopes, connected and last token times) and disconnects one
+(`DELETE /api/mcp/clients/{id}` revokes every token of that grant). `GET /api/mcp/server` gives the URL to add.
 
 `UCKSLICE_MCP_TRUST_UPSTREAM=1` additionally accepts upstream-IdP JWTs (signature via JWKS, `iss`, `exp`, `aud` equal to
 `<PUBLIC_URL>/mcp` or `UCKSLICE_MCP_AUDIENCE`, provider allow rules, scopes from `scope`/`scp`). Only useful with an IdP
@@ -121,7 +122,7 @@ that can mint tokens for this audience (Keycloak, Authentik); never with Google.
 
 MCP clients identify themselves with a CIMD URL, so no pre-registration at the upstream IdP is needed: the clients talk
 only to uckslice. The api must be able to reach each client's metadata host over https (add it to the egress allow-list).
-Clients that only support dynamic client registration are not supported; use a static `uck_` token for them.
+Clients that only support dynamic client registration are not supported.
 
 ## Reverse proxy
 
@@ -134,6 +135,5 @@ provider credentials in Secret `uckslice-secrets` (the api refuses to start when
 
 ## Storage
 
-All auth tables are in `api/uckslice/auth/schema.py` (portable SQL for the SQLite to PostgreSQL move): `users`,
-`oauth_clients`, `oauth_codes`, `oauth_tokens`, plus side tables `api_token_meta`, `push_sub_users`,
-`operator_request_users` so no existing table is altered. Code reaches the database only through `DB.execute/one/all`.
+Auth tables: `users`, `oauth_codes`, `oauth_tokens`, plus side tables `push_sub_users` and `operator_request_users`
+(migrations in `api/uckslice/migrations/`; `0010_oauth_only` dropped the static-token tables and `oauth_clients`). Code reaches the database only through `DB.execute/one/all`.

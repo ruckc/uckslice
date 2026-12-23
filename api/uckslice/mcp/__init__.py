@@ -6,7 +6,8 @@ from mcp.server.transport_security import TransportSecuritySettings
 from mcp.server.auth.settings import AuthSettings, ClientRegistrationOptions, RevocationOptions
 from starlette.routing import Route
 
-from .. import readiness, tokens
+from .. import readiness
+from ..auth import grants
 from ..auth import mcp_scopes
 from ..auth.config import ALL_SCOPES
 from . import calibration_tools, catalog_tools, control, laser_tools, slicing
@@ -28,6 +29,9 @@ def _advertise_cimd() -> None:
     def build(*a, **kw):
         m = orig(*a, **kw)
         m.client_id_metadata_document_supported = True
+        # public clients only (PKCE, no secret): CIMD clients use token_endpoint_auth_method none
+        m.token_endpoint_auth_methods_supported = ["none"]
+        m.revocation_endpoint_auth_methods_supported = ["none"]
         return m
     build._cimd = True
     r.build_metadata = build
@@ -56,7 +60,7 @@ def build_server(app) -> MCPServer:
 
 
 def mount_mcp(app) -> MCPServer:
-    """Add /mcp and /api/tokens to `app` and run the MCP session manager inside the app lifespan."""
+    """Add /mcp and /api/mcp (connected apps) to `app` and run the MCP session manager inside the app lifespan."""
     mcp = build_server(app)
     inner = mcp.streamable_http_app(
         streamable_http_path="/mcp",
@@ -71,7 +75,7 @@ def mount_mcp(app) -> MCPServer:
             app.router.routes.append(r)
         if getattr(r, "path", "") == "/.well-known/oauth-protected-resource/mcp":  # RFC 9728 root alias
             app.router.routes.append(Route("/.well-known/oauth-protected-resource", r.endpoint, methods=list(r.methods)))
-    app.include_router(tokens.router)
+    app.include_router(grants.router)
     app.include_router(readiness.router)
 
     orig = app.router.lifespan_context

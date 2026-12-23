@@ -24,7 +24,7 @@
 			: null
 	);
 	const accountItems = [
-		{ label: 'MCP tokens', href: '/settings/tokens', icon: 'key' },
+		{ label: 'MCP', href: '/settings/mcp', icon: 'key' },
 		{ label: 'Notifications', href: '/settings/notifications', icon: 'bell' }
 	];
 	onMount(() => {

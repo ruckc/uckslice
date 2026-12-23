@@ -77,6 +77,11 @@ or uploaded in or out by users.
 `jobs.tool` (`fdm` or `laser`, sent to uckprint as `requirements.tool`) and `jobs.laser` (JSON: mode, preset, params,
 placement, summary) for G-code uckslice generates from a design; see [laser.md](laser.md).
 
+## OAuth only (0010)
+
+Drops `api_tokens`, `api_token_meta` (static `uck_` MCP tokens) and `oauth_clients` (dynamically registered clients):
+MCP clients sign in with OAuth and identify themselves with a client ID metadata document. See [auth.md](auth.md).
+
 ## Tests
 
 `pytest` needs a real Postgres. Set `UCKSLICE_TEST_DATABASE_URL` (admin URL, e.g.

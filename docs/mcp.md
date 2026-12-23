@@ -3,14 +3,14 @@
 The api exposes an MCP server (Streamable HTTP) at `/mcp` (the enzarb Exposure routes `/mcp` to the api).
 It uses the same job, profile and uckprint code paths as the REST API. Implemented in `api/uckslice/mcp/`.
 Requires `mcp>=2,<3` (the v2 SDK: `MCPServer`, formerly FastMCP). DNS-rebinding host checks are disabled because the
-endpoint sits behind a proxy and requires a bearer token.
+endpoint sits behind a proxy and requires an OAuth access token.
 
 ## Auth
 
 See [auth.md](auth.md). `/mcp` is an OAuth 2.1 protected resource: interactive clients discover the authorization
 server from the 401 challenge, identify themselves with a client ID metadata document URL (CIMD; no dynamic registration), and sign in through uckslice (which delegates to Google or another
-OIDC provider). Per-tool scopes `uckslice.read|slice|print` are enforced. Static `uck_...` bearer tokens remain for
-automation; create them (optionally with a scope subset) on the MCP tokens page while logged in.
+OIDC provider). Per-tool scopes `uckslice.read|slice|print` are enforced. OAuth is the only way in: there are no static
+tokens. The **MCP** page (avatar menu) shows the server URL and the connected apps, each of which can be disconnected.
 
 ## Tools
 
@@ -63,11 +63,11 @@ See [uckprint.md](uckprint.md) for the whole integration.
 
 ## Client config
 
-```
-claude mcp add --transport http uckslice http://pi/mcp --header "Authorization: Bearer uck_..."
-```
+Add `<UCKSLICE_PUBLIC_URL>/mcp` as a remote MCP server; the client opens the browser to sign in and approve.
 
-```json
-{ "mcpServers": { "uckslice": { "type": "http", "url": "http://pi/mcp",
-  "headers": { "Authorization": "Bearer uck_..." } } } }
-```
+- Claude (web, desktop): Settings, Connectors, add custom connector, the URL.
+- Claude Code: `claude mcp add --transport http uckslice https://slice.ruck.io/mcp`, then `/mcp` to sign in.
+- VS Code: `{"servers": {"uckslice": {"type": "http", "url": "https://slice.ruck.io/mcp"}}}` in `mcp.json`.
+
+The client's metadata host must be on the environment's egress allow-list (see [deploy-enzarb.md](deploy-enzarb.md)):
+`claude.ai` for Claude and Claude Code, `vscode.dev` for VS Code.

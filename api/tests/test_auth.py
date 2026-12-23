@@ -146,7 +146,7 @@ def test_logout_needs_csrf_header(anon, idp):
 
 # ---- gate / CSRF -----------------------------------------------------------------------------------------------
 def test_unauthenticated_api_is_401_and_public_paths_open(anon):
-    for p in ("/api/printers", "/api/jobs", "/api/tokens", "/api/push/events", "/openapi.json", "/docs",
+    for p in ("/api/printers", "/api/jobs", "/api/mcp/clients", "/api/push/events", "/openapi.json", "/docs",
               "/api/cameras", "/api/cameras/ender5-cam/snapshot", "/api/cameras/ender5-cam/stream"):
         assert anon.get(p).status_code == 401, p
     r = anon.get("/api/printers", headers={"Accept": "text/html"}, follow_redirects=False)
@@ -174,17 +174,6 @@ def test_push_subscription_records_user(anon, idp):
     assert anon.post("/api/push/subscribe", json={"subscription": sub}).status_code == 200
     row = anon.app.state.db.one("SELECT * FROM push_sub_users WHERE endpoint=?", (sub["endpoint"],))
     assert row["email"] == "alice@example.com" and row["sub"] == "sub-123"
-
-
-# ---- static tokens ---------------------------------------------------------------------------------------------
-def test_token_management_requires_login(anon, idp):
-    assert anon.post("/api/tokens", json={"name": "x"}, headers=XRW).status_code == 401
-    logged_in(anon, idp)
-    r = anon.post("/api/tokens", json={"name": "ro", "scopes": ["uckslice.read"]})
-    assert r.status_code == 201 and r.json()["scopes"] == ["uckslice.read"]
-    assert anon.post("/api/tokens", json={"name": "bad", "scopes": ["root"]}).status_code == 422
-    row = [t for t in anon.get("/api/tokens").json() if t["name"] == "ro"][0]
-    assert row["scopes"] == ["uckslice.read"] and row["created_by"] == "alice@example.com"
 
 
 # ---- MCP -------------------------------------------------------------------------------------------------------
@@ -221,22 +210,14 @@ def test_mcp_401_challenge_and_metadata(anon):
     assert md["code_challenge_methods_supported"] == ["S256"] and "registration_endpoint" not in md \
         and md["client_id_metadata_document_supported"] is True
     assert md["token_endpoint"].endswith("/token") and md["revocation_endpoint"].endswith("/revoke")
+    assert md["token_endpoint_auth_methods_supported"] == ["none"]
 
 
-def test_static_token_fallback_and_scope_enforcement(anon, idp):
+def test_static_tokens_are_gone(anon, idp):
     logged_in(anon, idp)
-    full = anon.post("/api/tokens", json={"name": "full"}).json()["token"]
-    ro = anon.post("/api/tokens", json={"name": "ro", "scopes": ["uckslice.read"]}).json()["token"]
+    assert anon.post("/api/tokens", json={"name": "full"}).status_code == 404
     anon.cookies.clear()
-    assert anon.post("/mcp", json=INIT, headers={**MCP_HDRS, "Authorization": "Bearer uck_nope"}).status_code == 401
-    h = mcp_session(anon, full)
-    assert not tool(anon, h, "list_printers", {}).get("isError")
-    hr = mcp_session(anon, ro)
-    assert not tool(anon, hr, "list_printers", {}).get("isError")
-    res = tool(anon, hr, "start_print", {"printer": "ender5", "job_id": 1, "confirm": True})
-    assert res["isError"] and "insufficient_scope" in res["content"][0]["text"] and "uckslice.print" in res["content"][0]["text"]
-    res = tool(anon, hr, "upload_model", {"model_base64": "AA==", "model_filename": "a.stl"})
-    assert res["isError"] and "uckslice.slice" in res["content"][0]["text"]
+    assert anon.post("/mcp", json=INIT, headers={**MCP_HDRS, "Authorization": "Bearer uck_x"}).status_code == 401
 
 
 # ---- OAuth authorization server --------------------------------------------------------------------------------
@@ -249,7 +230,6 @@ def register(c, redirect="http://localhost:9999/cb", **kw):
     """Stand-in for a CIMD client: validate like the real fetch does, then seed the provider's metadata cache."""
     import time, types
     from uckslice.auth import oauth as o
-    from mcp.shared.auth import OAuthClientInformationFull
     prov = c.app.state.oauth
     cid = f"https://client.example/{secrets.token_hex(4)}/client.json"
     try:
@@ -258,7 +238,7 @@ def register(c, redirect="http://localhost:9999/cb", **kw):
             raise ValueError("scope")
     except Exception:  # noqa: BLE001
         return types.SimpleNamespace(status_code=400, json=lambda: {})
-    prov._cimd[cid] = (time.time() + 600, OAuthClientInformationFull(
+    prov._cimd[cid] = (time.time() + 600, o.CIMDClient(
         client_id=cid, client_name="Test MCP Client", redirect_uris=[redirect], token_endpoint_auth_method="none",
         grant_types=["authorization_code", "refresh_token"], response_types=["code"],
         scope=kw.get("scope") or " ".join(o.ALL_SCOPES)))
@@ -349,6 +329,36 @@ def test_oauth_end_to_end_with_scopes(anon, idp):
     assert not res.get("isError")
     row = anon.app.state.db.one("SELECT * FROM operator_request_users")
     assert row["email"] == "alice@example.com"
+
+
+def test_loopback_redirect_any_port(anon, idp):
+    """Native clients (Claude Code) list http://localhost/callback and listen on a free port (RFC 8252 7.3)."""
+    cid = register(anon, redirect="http://localhost/callback").json()["client_id"]
+    v, ch = pkce()
+    code = get_code(anon, idp, cid, ch, redirect="http://localhost:53682/callback")["code"][0]
+    r = token(anon, grant_type="authorization_code", client_id=cid, code=code, code_verifier=v,
+              redirect_uri="http://localhost:53682/callback", resource=PUBLIC_URL + "/mcp")
+    assert r.status_code == 200, r.text
+    q = {"response_type": "code", "client_id": cid, "code_challenge": ch, "code_challenge_method": "S256",
+         "state": "s"}
+    for bad in ("http://localhost:53682/other", "http://127.0.0.1:53682/callback", "https://localhost:53682/callback",
+                "http://evil.example:53682/callback"):
+        assert anon.get("/authorize", params={**q, "redirect_uri": bad}, follow_redirects=False).status_code == 400, bad
+
+
+def test_connected_apps(anon, idp):
+    cid, tok = full_oauth(anon, idp)
+    anon.headers.update(XRW)
+    apps = anon.get("/api/mcp/clients").json()
+    assert len(apps) == 1 and apps[0]["client_name"] == "Test MCP Client" and apps[0]["active"]
+    assert set(apps[0]) >= {"id", "client_id", "scopes", "connected_at", "last_used_at"} and "family" not in apps[0]
+    assert anon.get("/api/mcp/server").json()["url"] == PUBLIC_URL + "/mcp"
+    assert anon.delete("/api/mcp/clients/nope").status_code == 404
+    assert anon.delete(f"/api/mcp/clients/{apps[0]['id']}").status_code == 204
+    assert anon.get("/api/mcp/clients").json()[0]["active"] is False
+    anon.cookies.clear()
+    assert anon.post("/mcp", json=INIT, headers={**MCP_HDRS, "Authorization": f"Bearer {tok['access_token']}"}).status_code == 401
+    assert token(anon, grant_type="refresh_token", client_id=cid, refresh_token=tok["refresh_token"]).status_code == 400
 
 
 def test_consent_denied(anon, idp):

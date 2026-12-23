@@ -279,7 +279,7 @@ def create_app(settings: Settings | None = None, engine: EngineAdapter | None = 
         shutil.rmtree(st.s.data_dir / "jobs" / str(jid), ignore_errors=True)
 
     auth.install(app, auth_config)  # refuses to start unless OIDC is fully configured (docs/auth.md)
-    app.state.mcp = mount_mcp(app)  # /mcp (bearer-gated MCP server) + /api/tokens
+    app.state.mcp = mount_mcp(app)  # /mcp (OAuth-gated MCP server) + /api/mcp (connected apps)
     return app
 
 

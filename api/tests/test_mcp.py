@@ -23,6 +23,7 @@ EXPECTED = {
 }
 INIT = {"jsonrpc": "2.0", "id": 1, "method": "initialize",
         "params": {"protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": {"name": "t", "version": "1"}}}
+PUBLIC_MCP = None  # resource is not checked when loading our own tokens
 HDRS = {"Accept": "application/json, text/event-stream", "Content-Type": "application/json"}
 
 
@@ -69,26 +70,24 @@ def test_start_print_requires_confirm(app):
             call(app, "start_print", printer="ender5", job_id=1, confirm=False)
 
 
-def test_mcp_requires_bearer(app):
-    c = app.state.c
+def test_mcp_requires_oauth_token(app):
+    c, prov = app.state.c, app.state.oauth
     assert c.post("/mcp", json=INIT, headers=HDRS).status_code == 401
     assert c.post("/mcp", json=INIT, headers={**HDRS, "Authorization": "Bearer nope"}).status_code == 401
-    secret = c.post("/api/tokens", json={"name": "t"}).json()["token"]
-    r = c.post("/mcp", json=INIT, headers={**HDRS, "Authorization": f"Bearer {secret}"})
+    assert c.post("/mcp", json=INIT, headers={**HDRS, "Authorization": "Bearer uck_retired"}).status_code == 401
+    tok = prov._issue("https://client.example/c.json", "google:1", ["uckslice.read"], "fam-1", PUBLIC_MCP)
+    r = c.post("/mcp", json=INIT, headers={**HDRS, "Authorization": f"Bearer {tok.access_token}"})
     assert r.status_code == 200 and "uckslice" in r.text
-    tid = c.get("/api/tokens").json()[0]["id"]
-    assert c.delete(f"/api/tokens/{tid}").status_code == 204
-    assert c.post("/mcp", json=INIT, headers={**HDRS, "Authorization": f"Bearer {secret}"}).status_code == 401
+    app.state.db.execute("UPDATE oauth_tokens SET revoked=TRUE WHERE family_id='fam-1'")
+    assert c.post("/mcp", json=INIT, headers={**HDRS, "Authorization": f"Bearer {tok.access_token}"}).status_code == 401
 
 
-def test_tokens_stored_hashed(app, settings):
+def test_oauth_tokens_stored_hashed(app, settings):
     import psycopg
-    secret = app.state.c.post("/api/tokens", json={"name": "x"}).json()["token"]
-    listing = app.state.c.get("/api/tokens")
-    assert secret not in listing.text and "token_hash" not in listing.text
+    tok = app.state.oauth._issue("https://client.example/c.json", "google:1", ["uckslice.read"], "fam-2", PUBLIC_MCP)
     with psycopg.connect(settings.database_url) as conn:
-        dump = " ".join(str(v) for row in conn.execute("select * from api_tokens") for v in row)
-    assert secret not in dump
+        dump = " ".join(str(v) for row in conn.execute("select * from oauth_tokens") for v in row)
+    assert tok.access_token not in dump and tok.refresh_token not in dump
 
 
 def test_slice_preview_send_flow(app, uckprint):
