@@ -22,7 +22,7 @@
 		"screenshot:settings": "node scripts/screenshot-settings.mjs"
 	},
 	"dependencies": {
-		"@ruckc/truss-ui": "^1.82.0",
+		"@ruckc/truss-ui": "^1.82.1",
 		"@types/three": "^0.187.0",
 		"three": "^0.187.0"
 	},
