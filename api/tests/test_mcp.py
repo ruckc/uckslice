@@ -35,7 +35,7 @@ def app(settings):
         yield a
 
 
-def call(app, name, scopes=("uckslice.read", "uckslice.slice", "uckslice.print"), **args):
+def call(app, name, /, scopes=("uckslice.read", "uckslice.slice", "uckslice.print"), **args):
     from mcp.server.auth.middleware.auth_context import auth_context_var
     from mcp.server.auth.middleware.bearer_auth import AuthenticatedUser
     from mcp.server.auth.provider import AccessToken
@@ -199,6 +199,31 @@ def test_operator_request(app, uckprint):
         call(app, "request_operator_action", printer="ender5", action="explode", message="x")
     app.state.c.put("/api/printers/ender5/readiness", json={"state": "ready", "filament": "pla", "nozzle": "0.4"})
     assert app.state.c.get("/api/operator-requests").json() == []  # marking ready resolves open requests
+
+
+def test_upload_model_organizes(app):
+    b = lambda x: base64.b64encode(x).decode()
+    up = call(app, "upload_model", model_base64=b(b"solid clip"), model_filename="clip.stl", folder="Garage/Clips",
+              tags=["Garage", "clip"], notes="PETG", name="Cable clip")
+    assert up["already_catalogued"] is False and up["folder"] == "Garage/Clips" and up["catalog_name"] == "Cable clip"
+    assert up["tags"] == ["clip", "garage"] and up["kind"] == "mesh"
+    assert call(app, "get_model", model_id=up["model_id"])["notes"] == "PETG"
+    # same folder path again reuses it (case-insensitive), same bytes move the existing model
+    again = call(app, "upload_model", model_base64=b(b"solid clip"), model_filename="c.stl", folder="garage/clips/Old")
+    assert again["model_id"] == up["model_id"] and again["already_catalogued"] and again["folder"] == "Garage/Clips/Old"
+    assert again["catalog_name"] == "Cable clip" and again["tags"] == ["clip", "garage"]
+    tree = call(app, "list_models")["folders"]
+    assert [f["name"] for f in tree] == ["Garage"] and [f["name"] for f in tree[0]["children"]] == ["Clips"]
+    plain = call(app, "upload_model", model_base64=b(b"solid x2"), model_filename="x2.stl")
+    assert plain["folder"] is None and plain["tags"] == []
+    from uckslice import calibration
+    calibration.calibration_folder(app.state.db)
+    n = len(call(app, "list_models")["models"])
+    with pytest.raises(ToolError, match="Calibration folder is managed by uckslice"):
+        call(app, "upload_model", model_base64=b(b"solid y"), model_filename="y.stl", folder="Calibration")
+    with pytest.raises(ToolError, match="Calibration folder is managed by uckslice"):
+        call(app, "upload_model", model_base64=b(b"solid y"), model_filename="y.stl", folder="Calibration/Mine")
+    assert len(call(app, "list_models")["models"]) == n  # nothing stored
 
 
 def test_catalog_tools(app, uckprint):

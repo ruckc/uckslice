@@ -11,6 +11,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from .. import catalog, readiness
 from ..send_queue import SendError
 from ..auth.mcp_scopes import current_principal
+from .catalog_tools import _call, resolve_folder
 from .common import Deps, ann
 
 MAX_MODEL_BYTES = 200 * 1024 * 1024
@@ -140,24 +141,44 @@ def register(mcp, deps: Deps) -> None:
 
     @mcp.tool(title="Upload model",
               annotations=ann("Upload model", destructive=False, idempotent=True, open_world=False))
-    def upload_model(model_base64: str, model_filename: str) -> dict:
-        """Store a model (STL/3MF/OBJ/STEP, base64) on the server and in the model catalog (same bytes = the existing
-        catalog model). Returns model_id and model_ref, either of which submit_slice_job accepts."""
+    def upload_model(model_base64: str, model_filename: str, folder: str | None = None, name: str | None = None,
+                     tags: list[str] | None = None, notes: str | None = None) -> dict:
+        """Store a model (STL/3MF/OBJ/STEP, or an SVG/PNG/JPEG laser design; base64) on the server and in the model
+        catalog. Returns model_id and model_ref, either of which submit_slice_job accepts.
+        Organize it in the same call: folder is a path like 'Brackets/Garage' (created if missing; '' = unfiled; see
+        list_models for the existing tree, and reuse a folder when one fits), name is the catalog name (default: the
+        file name), tags replace its tag list, notes its notes. Same bytes = the existing catalog model: it is not
+        duplicated, and only the arguments given change it (already_catalogued says so)."""
         st = deps.st
-        name, data = _read_model(st, model_base64, model_filename, None)
-        if Path(name).suffix.lower() not in catalog.MODEL_EXTS:
+        fname, data = _read_model(st, model_base64, model_filename, None)
+        if Path(fname).suffix.lower() not in catalog.MODEL_EXTS:
             raise ToolError(f"unsupported model type; expected one of {sorted(catalog.MODEL_EXTS)}")
         if len(data) > MAX_MODEL_BYTES or not data:
             raise ToolError("model is empty or larger than 200 MB")
+        fields: dict = {}
+        if folder is not None:
+            fields["folder_id"] = resolve_folder(st.db, folder, create=True)
+            if fields["folder_id"] is not None:  # refuse before storing anything
+                _call(catalog._unlocked_folder, st.db, fields["folder_id"], "given models")
+        if name is not None:
+            fields["name"] = name
+        if tags is not None:
+            fields["tags"] = tags
+        if notes is not None:
+            fields["notes"] = notes
         d = models_dir(st)
         d.mkdir(parents=True, exist_ok=True)
-        (d / name).write_bytes(data)
+        (d / fname).write_bytes(data)
         try:
-            m, created = catalog.add_model_bytes(st.db, st.s.data_dir, data, name, actor=current_principal()[0])
+            m, created = catalog.add_model_bytes(st.db, st.s.data_dir, data, fname, actor=current_principal()[0])
         except catalog.CatalogError as e:
             raise ToolError(e.message)
-        return {"model_ref": name, "model_id": m["id"], "catalog_name": m["name"], "already_catalogued": not created,
-                "size_bytes": len(data)}
+        if fields:
+            _call(catalog.update_model, st.db, m["id"], fields)
+        m = catalog.model_view(st.db, catalog.get_model(st.db, m["id"]))
+        return {"model_ref": fname, "model_id": m["id"], "catalog_name": m["name"], "already_catalogued": not created,
+                "folder": "/".join(f["name"] for f in m["folder_path"]) or None, "tags": m["tags"],
+                "kind": catalog.model_kind(fname), "size_bytes": len(data)}
 
     @mcp.tool(title="Submit slice job",
               annotations=ann("Submit slice job", destructive=False, idempotent=False, open_world=False))

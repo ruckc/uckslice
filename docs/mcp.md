@@ -21,7 +21,7 @@ All slicing options are explicit parameters (no defaults) so results never depen
 |---|---|---|---|---|---|
 | `list_printers` | yes | no | yes | no | ids, bed, nozzles, readiness (from uckprint) |
 | `list_profiles` | yes | no | yes | no | printers, nozzles, filaments, fragments, derived (empty until supported) |
-| `upload_model` | no | no | yes | no | base64 + filename -> `model_ref`; also adds it to the catalog (`model_id`) |
+| `upload_model` | no | no | yes | no | base64 + filename -> `model_ref`; also adds it to the catalog (`model_id`). Optional `folder` (path like `Garage/Hooks`, created if missing, case-insensitive reuse; not the locked Calibration folder), `name`, `tags`, `notes`; for bytes already in the catalog only the given ones change |
 | `submit_slice_job` | no | no | no | no | `printer, nozzle, filament, brick_layers` + `model_ref` or `model_base64`+`model_filename`; `model_id` links the job (a new G-code version) to a catalog model |
 | `get_job` | yes | no | yes | no | status, options, error, optional log |
 | `list_jobs` | yes | no | yes | no | newest first |
