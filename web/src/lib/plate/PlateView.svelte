@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { Button, NumberInput } from '@ruckc/truss-ui';
+	import { Button, NumberInput, Spinner } from '@ruckc/truss-ui';
 	import { PlateScene, identity, loadGeometry, type Bed, type Transform } from './scene';
 
 	/** `lockTilt`: only move and turn about Z (calibration benchmarks: their sections are by height, and scaling would
@@ -10,7 +10,8 @@
 		bed,
 		lockTilt = false,
 		fixed = false,
-		asPlaced = false
+		asPlaced = false,
+		loading = false
 	}: {
 		file: File | null;
 		bed: Bed | null;
@@ -18,6 +19,8 @@
 		fixed?: boolean;
 		/** the file is already in bed coordinates (a placed job): show it where it is */
 		asPlaced?: boolean;
+		/** the page is still fetching the file: cover the view with a spinner */
+		loading?: boolean;
 	} = $props();
 
 	let host: HTMLDivElement;
@@ -170,14 +173,21 @@
 </script>
 
 <section class="plate" aria-label="Build plate">
-	<div class="view" bind:this={host} data-testid="plate-canvas"></div>
+	<div class="stage">
+		<div class="view" bind:this={host} data-testid="plate-canvas"></div>
+		{#if !error && (loading || (file && !loaded))}
+			<div class="busy">
+				<Spinner size={48} label="Loading the model" />
+			</div>
+		{/if}
+	</div>
 	<div class="side">
 		{#if bed}
 			<p class="meta">Build volume {bed.x} x {bed.y} x {bed.z} mm</p>
 		{/if}
 		{#if error}
 			<p class="warn" role="alert">Could not preview model: {error}</p>
-		{:else if !file}
+		{:else if !file && !loading}
 			<p class="meta">Choose a model to preview it on the plate.</p>
 		{:else if loaded}
 			<p class="meta">Size {fmt(size.x)} x {fmt(size.y)} x {fmt(size.z)} mm</p>
@@ -255,6 +265,19 @@
 		display: grid;
 		grid-template-columns: minmax(0, 1fr) 25rem;
 		gap: 1rem;
+	}
+	.stage {
+		position: relative;
+		min-width: 0;
+	}
+	.busy {
+		position: absolute;
+		inset: 0;
+		display: grid;
+		place-items: center;
+		border-radius: 0.5rem;
+		background: rgb(0 0 0 / 0.35);
+		pointer-events: none;
 	}
 	.view {
 		height: 28rem;

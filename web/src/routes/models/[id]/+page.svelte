@@ -311,10 +311,13 @@
 			{#if m.kind === 'mesh'}
 				{#if previewError}
 					<Callout intent="danger" title="Could not show the model">{previewError}</Callout>
-				{:else if !previewFile}
-					<p class="muted">Loading the model…</p>
 				{/if}
-				<PlateView file={previewFile} bed={previewBed} fixed />
+				<PlateView
+					file={previewFile}
+					bed={previewBed}
+					fixed
+					loading={!previewFile && !previewError}
+				/>
 			{:else}
 				<div class="design">
 					<img src={catalogApi.fileUrl(m.id)} alt={`Design ${m.name}`} />

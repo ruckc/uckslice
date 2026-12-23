@@ -267,6 +267,7 @@
 				bind:this={plate}
 				{file}
 				{bed}
+				loading={!file}
 				lockTilt={!!model?.benchmark}
 				fixed={bench?.movable === false}
 			/>

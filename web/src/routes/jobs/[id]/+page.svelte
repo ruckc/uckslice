@@ -19,6 +19,7 @@
 	let gcode = $state<string | null>(null);
 	// the model on the bed until the G-code is ready (queued, slicing, failed)
 	let modelFile = $state<File | null>(null);
+	let modelFailed = $state(false);
 	let modelKey = '';
 	const showModel = $derived(
 		!!job && job.status !== 'done' && (job as ApiJob & { tool?: string }).tool !== 'laser'
@@ -33,7 +34,10 @@
 		jobsApi
 			.model(j.id, j.model_name)
 			.then((f) => (modelFile = f))
-			.catch(() => (modelFile = null));
+			.catch(() => {
+				modelFile = null;
+				modelFailed = true;
+			});
 	});
 	// laser jobs (tool=laser): jobs.laser
 	const laserRun = $derived(
@@ -163,9 +167,10 @@
 		{:else if job.status === 'queued' || job.status === 'slicing'}
 			<p>Slicing in progress ({job.status}). This page updates automatically.</p>
 		{/if}
-		{#if showModel && modelFile}
+		{#if showModel && !modelFailed}
 			<PlateView
 				file={modelFile}
+				loading={!modelFile}
 				bed={jobBed}
 				fixed
 				asPlaced={!!(job as ApiJob & { placed?: boolean }).placed}
