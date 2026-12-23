@@ -260,6 +260,27 @@ def create_app(settings: Settings | None = None, engine: EngineAdapter | None = 
             raise HTTPException(404, "G-code file is gone")
         return FileResponse(p, media_type="text/plain", filename=Path(j["model_name"]).stem + ".gcode")
 
+    @app.get("/api/jobs/{jid}/model")
+    def job_model(jid: int, request: Request):
+        """The model this job slices, as a mesh the 3D view can draw (STEP/AMF converted to STL). A placed job's
+        mesh is in bed coordinates. 422 for laser jobs (their input is a design)."""
+        from . import meshconv
+        j = raw_job(request.app.state, jid)
+        if j.get("tool") == "laser":
+            raise HTTPException(422, "a laser job has no 3D model")
+        p = Path(j["model_path"] or "")
+        if not j["model_path"] or not p.is_file():
+            raise HTTPException(404, "the job's model file is gone")
+        if not meshconv.needs_conversion(p.name):
+            return FileResponse(p, media_type="application/octet-stream", filename=p.name)
+        out = p.with_name(".preview.stl")
+        try:
+            if not out.is_file():
+                meshconv.to_stl(p, out)
+        except meshconv.MeshError as e:
+            raise HTTPException(422, str(e))
+        return FileResponse(out, media_type="model/stl", filename=p.stem + ".stl")
+
     @app.get("/api/jobs/{jid}/log")
     def job_log(jid: int, request: Request):
         j = raw_job(request.app.state, jid)

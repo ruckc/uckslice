@@ -9,8 +9,16 @@
 		file,
 		bed,
 		lockTilt = false,
-		fixed = false
-	}: { file: File | null; bed: Bed | null; lockTilt?: boolean; fixed?: boolean } = $props();
+		fixed = false,
+		asPlaced = false
+	}: {
+		file: File | null;
+		bed: Bed | null;
+		lockTilt?: boolean;
+		fixed?: boolean;
+		/** the file is already in bed coordinates (a placed job): show it where it is */
+		asPlaced?: boolean;
+	} = $props();
 
 	let host: HTMLDivElement;
 	let plate: PlateScene | null = null;
@@ -91,7 +99,12 @@
 	}
 
 	$effect(() => {
-		plate = new PlateScene(host);
+		try {
+			plate = new PlateScene(host);
+		} catch (e) {
+			error = `3D view unavailable (WebGL): ${e instanceof Error ? e.message : String(e)}`;
+			return;
+		}
 		return () => {
 			plate?.dispose();
 			plate = null;
@@ -101,14 +114,19 @@
 	$effect(() => {
 		if (bed && plate) {
 			plate.setBed(bed);
-			refresh();
+			if (loaded) {
+				if (!asPlaced) center();
+				refresh();
+				const b = fixed ? plate.bounds(t) : null;
+				if (b) plate.frameOn(b);
+			} else refresh();
 		}
 	});
 
 	$effect(() => {
 		const f = file;
 		loaded = false;
-		error = null;
+		if (plate) error = null;
 		if (!f || !plate) {
 			plate?.setGeometry(null);
 			return;
@@ -122,11 +140,18 @@
 				t = identity();
 				loaded = true;
 				if (keep) t.rot.z = keep.rot_z;
-				dropToBed();
-				center();
+				if (!asPlaced) {
+					dropToBed();
+					center();
+				}
 				if (keep) {
 					t.pos.x += keep.x - plate.bed.x / 2;
 					t.pos.y += keep.y - plate.bed.y / 2;
+				}
+				// a preview: zoom to the model (small parts are specks in a whole build volume)
+				if (fixed) {
+					const b = plate.bounds(t);
+					if (b) plate.frameOn(b);
 				}
 			})
 			.catch((e) => {

@@ -149,6 +149,20 @@ export const catalogApi = {
 	) => req<Model>(`/models/${id}`, json('PATCH', fields)),
 	remove: (id: number) => req<void>(`/models/${id}`, { method: 'DELETE' }),
 	fileUrl: (id: number) => `/api/models/${id}/file`,
+	/** The model as a mesh the 3D view can draw: STL/3MF/OBJ as they are, STEP and AMF converted to STL by the API. */
+	async mesh(m: Pick<Model, 'id' | 'filename'>): Promise<File> {
+		const res = await fetch(`/api/models/${m.id}/mesh`);
+		if (!res.ok) {
+			const detail = await res
+				.json()
+				.then((j) => j.detail)
+				.catch(() => null);
+			throw new Error(detail ?? `model mesh: HTTP ${res.status}`);
+		}
+		const converted = /\.(step|stp|amf)$/i.test(m.filename);
+		const name = converted ? m.filename.replace(/\.[^.]+$/, '.stl') : m.filename;
+		return new File([await res.blob()], name);
+	},
 	async file(m: Pick<Model, 'id' | 'filename'>): Promise<File> {
 		const res = await fetch(catalogApi.fileUrl(m.id));
 		if (!res.ok) throw new Error(`model file: HTTP ${res.status}`);

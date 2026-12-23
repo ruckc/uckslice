@@ -1,3 +1,4 @@
+import type { Bed } from './plate/scene';
 import type { BenchmarkRun } from './benchmarks';
 /** Typed client for the job endpoints of the uckslice backend (snake_case, as served). */
 
@@ -67,5 +68,16 @@ export const jobsApi = {
 				body: JSON.stringify({ printer })
 			})
 		).json(),
-	printers: async (): Promise<{ id: string; name: string }[]> => (await req('/printers')).json()
+	printers: async (): Promise<{ id: string; name: string; bed?: Bed }[]> =>
+		(await req('/printers')).json(),
+	/** The job's model as a mesh for the 3D view (STEP/AMF converted to STL). */
+	async model(id: string | number, modelName: string): Promise<File> {
+		const res = await fetch(`/api/jobs/${id}/model`);
+		if (!res.ok) throw new Error(`model: HTTP ${res.status}`);
+		const converted = /\.(step|stp|amf)$/i.test(modelName);
+		return new File(
+			[await res.blob()],
+			converted ? modelName.replace(/\.[^.]+$/, '.stl') : modelName
+		);
+	}
 };

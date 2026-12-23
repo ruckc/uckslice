@@ -149,6 +149,19 @@ export class PlateScene {
 		this.draw();
 	}
 
+	/** Look at a box (the model) from the front-left, close enough that it fills most of the view. */
+	frameOn(b: Box3) {
+		const c = new Vector3();
+		b.getCenter(c);
+		const s = new Vector3();
+		b.getSize(s);
+		const d = Math.max(s.x, s.y, s.z, 20) * 2.4;
+		this.controls.target.copy(c);
+		this.camera.position.set(c.x - d * 0.5, c.y - d * 0.9, c.z + d * 0.6);
+		this.controls.update();
+		this.draw();
+	}
+
 	setGeometry(geo: BufferGeometry | null) {
 		if (this.mesh) {
 			this.scene.remove(this.mesh);

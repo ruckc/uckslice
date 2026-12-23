@@ -653,6 +653,49 @@ def r_model_file(mid: int, request: Request):
     return FileResponse(p, media_type="application/octet-stream", filename=m["filename"])
 
 
+@router.get("/api/models/{mid}/mesh")
+def r_model_mesh(mid: int, request: Request):
+    """The model as a mesh the browser can draw: the file itself for STL/3MF/OBJ, a converted STL for STEP and AMF
+    (see meshconv). 422 for laser designs."""
+    from . import meshconv
+    st = request.app.state
+    m = _http(get_model, st.db, mid)
+    if model_kind(m["filename"]) != "mesh":
+        raise HTTPException(422, "a laser design has no mesh")
+    p = model_file(st.s.data_dir, m)
+    if not p.is_file():
+        raise HTTPException(404, "model file is gone")
+    if not meshconv.needs_conversion(m["filename"]):
+        return FileResponse(p, media_type="application/octet-stream", filename=m["filename"])
+    try:
+        out = meshconv.cached_stl(st.s.data_dir, m["sha256"], p)
+    except meshconv.MeshError as e:
+        raise HTTPException(422, str(e))
+    return FileResponse(out, media_type="model/stl", filename=Path(m["filename"]).stem + ".stl")
+
+
+@router.get("/api/models/{mid}/thumbnail")
+def r_model_thumbnail(mid: int, request: Request):
+    """A small PNG of the model (3D models drawn from the front-left, raster designs scaled down), made on first use
+    and cached per file hash. 422 for SVG designs (the browser draws the file) and files that can't be drawn."""
+    from . import thumbnails
+    st = request.app.state
+    m = _http(get_model, st.db, mid)
+    p = model_file(st.s.data_dir, m)
+    if not p.is_file():
+        raise HTTPException(404, "model file is gone")
+    etag = f'"{m["sha256"][:32]}"'
+    if request.headers.get("if-none-match") == etag:
+        from fastapi import Response
+        return Response(status_code=304, headers={"ETag": etag})
+    try:
+        out = thumbnails.cached_thumbnail(st.s.data_dir, m["sha256"], p, model_kind(m["filename"]))
+    except thumbnails.ThumbError as e:
+        raise HTTPException(422, str(e))
+    return FileResponse(out, media_type="image/png",
+                        headers={"ETag": etag, "Cache-Control": "private, max-age=86400"})
+
+
 @router.post("/api/models/{mid}/prints", status_code=201)
 def r_log_print(mid: int, body: ManualPrint, request: Request):
     st = request.app.state

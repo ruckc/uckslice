@@ -33,7 +33,7 @@ ARG UPGRADE_EPOCH=unset
 # cache). /opt/orca/resources/web holds the desktop GUI's HTML pages and bundled JS (swiper etc.); headless --slice never
 # loads it, so it is removed to drop those packages' CVEs.
 RUN echo "upgrade epoch ${UPGRADE_EPOCH}" && apt-get update && apt-get upgrade -y --no-install-recommends \
-    && apt-get install -y --no-install-recommends python3 python3-venv ca-certificates \
+    && apt-get install -y --no-install-recommends python3 python3-venv ca-certificates libgomp1 libxft2 libglu1-mesa libgl1 libxinerama1 libxfixes3 libxcursor1 \
     && echo /opt/orca/stubs > /etc/ld.so.conf.d/orca-stubs.conf && ldconfig \
     && ! dpkg -l | grep -iE '^ii +(libwebkit|libjavascriptcore|libgstreamer|gstreamer)' \
     && ldd -r /opt/orca/bin/orca-slicer > /tmp/ldd.txt 2>&1 && ! grep -E 'not found|undefined symbol' /tmp/ldd.txt && rm /tmp/ldd.txt \

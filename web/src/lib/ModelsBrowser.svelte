@@ -27,7 +27,13 @@
 	 * with stats. What is shown comes from the URL: /models (all), /models/unfiled or /models/folders/<id>. */
 	let { view }: { view: 'all' | 'unfiled' | number } = $props();
 
-	type Row = Model & { key: string; folder: string; tagList: string; result: string };
+	type Row = Model & {
+		key: string;
+		folder: string;
+		tagList: string;
+		result: string;
+		thumb: string;
+	};
 
 	let folders = $state<FolderNode[]>([]);
 	let counts = $state({ unfiled: 0, total: 0 });
@@ -279,10 +285,12 @@
 			key: String(m.id),
 			folder: m.folder_path.map((f) => f.name).join(' / ') || '—',
 			tagList: m.tags.join(', '),
-			result: `${m.stats.successes}/${m.stats.failures}`
+			result: `${m.stats.successes}/${m.stats.failures}`,
+			thumb: ''
 		}))
 	);
 	const columns: Column<Row>[] = [
+		{ key: 'thumb', header: '', width: 64 },
 		{ key: 'name', header: 'Model', sortable: true, flex: 3 },
 		{ key: 'folder', header: 'Folder', sortable: true, flex: 2 },
 		{ key: 'tagList', header: 'Tags', flex: 2 },
@@ -386,7 +394,19 @@
 			{:else}
 				<DataTable caption={title} {columns} {rows} rowKey={(r) => r.key} width="fill">
 					{#snippet cell(row, column, text)}
-						{#if column.key === 'name'}
+						{#if column.key === 'thumb'}
+							<a href={`/models/${row.id}`} class="thumb" aria-hidden="true" tabindex="-1">
+								<img
+									src={row.kind === 'vector'
+										? catalogApi.fileUrl(row.id)
+										: `/api/models/${row.id}/thumbnail`}
+									alt=""
+									loading="lazy"
+									onerror={(e) =>
+										((e.currentTarget as HTMLImageElement).style.visibility = 'hidden')}
+								/>
+							</a>
+						{:else if column.key === 'name'}
 							<a href={`/models/${row.id}`}>{row.name}</a>
 							{#if row.kind !== 'mesh'}<Badge intent="warning">laser</Badge>{/if}
 							{#if row.benchmark}<Badge intent="primary">
@@ -463,6 +483,19 @@
 </Dialog>
 
 <style>
+	.thumb {
+		display: block;
+		width: 48px;
+		height: 48px;
+		border-radius: 6px;
+		background: #1c1f26;
+		overflow: hidden;
+	}
+	.thumb img {
+		width: 100%;
+		height: 100%;
+		object-fit: contain;
+	}
 	.layout {
 		display: grid;
 		grid-template-columns: minmax(18rem, 27rem) 1fr;

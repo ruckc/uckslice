@@ -50,7 +50,7 @@
 			.model(id)
 			.then(async (m) => {
 				model = m;
-				file = await catalogApi.file(m);
+				file = await catalogApi.mesh(m); // STEP/AMF arrive as STL
 			})
 			.catch((e) => (loadError = e instanceof Error ? e.message : String(e)));
 	});

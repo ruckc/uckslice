@@ -11,6 +11,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+from .. import meshconv
 from ..profiles import deep_merge
 from .base import EngineAdapter, SliceError, SliceRequest, SliceResult
 
@@ -43,8 +44,15 @@ class OrcaAdapter(EngineAdapter):
             for n, d in (("machine", p.machine), ("process", process), ("filament", p.filament)):
                 files[n] = td / f"{n}.json"
                 files[n].write_text(json.dumps(d))
+            model = req.model_path
+            if model.suffix.lower() in meshconv.CAD_EXTS:  # this Orca CLI can't read STEP: slice its mesh
+                model = td / (model.stem + ".stl")
+                try:
+                    meshconv.to_stl(req.model_path, model)
+                except meshconv.MeshError as e:
+                    raise SliceError(str(e))
             cmd = self.build_command(files["machine"], files["process"], files["filament"],
-                                     req.model_path, req.output_dir, req.keep_position)
+                                     model, req.output_dir, req.keep_position)
             try:
                 proc = subprocess.run(cmd, capture_output=True, text=True, timeout=self.timeout)
             except (OSError, subprocess.TimeoutExpired) as e:

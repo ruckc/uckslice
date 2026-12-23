@@ -25,6 +25,10 @@ schema: migration `0004_catalog.sql`.
 - Accepted: `.stl .3mf .obj .step .stp .amf` (3D models, sliced) and `.svg .png .jpg .jpeg` (laser designs, see
   [laser.md](laser.md)), up to 200 MB. `kind` on a model says which: `mesh`, `vector` or `raster`.
 
+**Previews.** The model page, the slice page and the job page (until the G-code is ready) draw the model in 3D;
+the Models list shows a thumbnail per model. STEP files are tessellated on the server, so they preview and slice (the
+current Orca CLI reads only STL/OBJ/AMF/3MF: a STEP model is sliced from its mesh). A preview that fails says why.
+
 ## Folders and tags
 
 - Folders nest to any depth; names are unique (case-insensitive) among siblings and may not contain `/`. A model is in at
@@ -69,6 +73,9 @@ Each slice job of a model is a version. It records:
 | POST | `/api/models` | multipart `file`, `name?`, `folder_id?`, `tags?` (comma list) |
 | GET/PATCH/DELETE | `/api/models/{id}` | detail with versions and prints / `{name, folder_id, tags, notes}` / delete (jobs kept, unlinked) |
 | GET | `/api/models/{id}/file` | the model file |
+| GET | `/api/models/{id}/mesh` | the model as a mesh the 3D view can draw: STL/3MF/OBJ as uploaded, STEP and AMF converted to STL (`meshconv.py`: gmsh tessellates STEP in a child process; cached per file hash in `catalog/.mesh/`); 422 for designs or unreadable files |
+| GET | `/api/models/{id}/thumbnail` | 256 px PNG (3D models drawn from the front-left, raster designs scaled down; `thumbnails.py`), cached per file hash in `catalog/.thumbs/`, `ETag`; 422 for SVG (the browser draws the file) |
+| GET | `/api/jobs/{id}/model` | the job's input as a mesh (as `/mesh`), shown on the job page until the G-code is ready; a placed job's mesh is in bed coordinates |
 | POST | `/api/models/{id}/prints` | log a manual print |
 | PATCH/DELETE | `/api/prints/{id}` | `{verdict, notes}` (+ `outcome` for manual) / delete a manual print |
 | GET | `/api/jobs/{id}/settings` | the version's `settings.json` |

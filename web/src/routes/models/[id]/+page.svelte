@@ -6,6 +6,7 @@
 		Badge,
 		Breadcrumbs,
 		Button,
+		Callout,
 		ConfirmPopover,
 		DataTable,
 		EditableText,
@@ -40,6 +41,7 @@
 	let printers = $state<{ id: string; name: string; bed?: Bed }[]>([]);
 	// 3D preview: the model's file on a printer's bed
 	let previewFile = $state<File | null>(null);
+	let previewError = $state('');
 	let previewPrinter = $state<string | null>(null);
 	const previewBed = $derived(
 		printers.find((p) => p.id === previewPrinter)?.bed ?? printers[0]?.bed ?? null
@@ -89,10 +91,14 @@
 		const key = `${cur.id}:${cur.sha256}`;
 		if (previewFile && previewKey === key) return;
 		previewKey = key;
+		previewError = '';
 		catalogApi
-			.file(cur)
+			.mesh(cur)
 			.then((f) => (previewFile = f))
-			.catch(() => (previewFile = null));
+			.catch((e) => {
+				previewFile = null;
+				previewError = e instanceof Error ? e.message : String(e);
+			});
 	});
 	let previewKey = '';
 
@@ -303,6 +309,11 @@
 				{/if}
 			{/snippet}
 			{#if m.kind === 'mesh'}
+				{#if previewError}
+					<Callout intent="danger" title="Could not show the model">{previewError}</Callout>
+				{:else if !previewFile}
+					<p class="muted">Loading the model…</p>
+				{/if}
 				<PlateView file={previewFile} bed={previewBed} fixed />
 			{:else}
 				<div class="design">

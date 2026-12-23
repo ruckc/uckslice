@@ -8,12 +8,33 @@
 	import { isActive, jobsApi, type ApiJob } from '../../../lib/jobs';
 	import { BENCH_NAMES } from '../../../lib/benchmarks';
 	import LaserPathView from '../../../lib/LaserPathView.svelte';
+	import PlateView from '../../../lib/plate/PlateView.svelte';
 	import { fmtDuration, gcodeSegments, type LaserRun } from '../../../lib/laser';
 
 	const id = $derived(page.params.id ?? '');
 	let job = $state<ApiJob | null>(null);
-	let printers = $state<{ id: string; name: string }[]>([]);
+	let printers = $state<
+		{ id: string; name: string; bed?: import('../../../lib/plate/scene').Bed }[]
+	>([]);
 	let gcode = $state<string | null>(null);
+	// the model on the bed until the G-code is ready (queued, slicing, failed)
+	let modelFile = $state<File | null>(null);
+	let modelKey = '';
+	const showModel = $derived(
+		!!job && job.status !== 'done' && (job as ApiJob & { tool?: string }).tool !== 'laser'
+	);
+	const jobBed = $derived(printers.find((p) => p.id === job?.printer)?.bed ?? null);
+	$effect(() => {
+		const j = job;
+		if (!j || !showModel) return;
+		const key = String(j.id);
+		if (modelKey === key) return;
+		modelKey = key;
+		jobsApi
+			.model(j.id, j.model_name)
+			.then((f) => (modelFile = f))
+			.catch(() => (modelFile = null));
+	});
 	// laser jobs (tool=laser): jobs.laser
 	const laserRun = $derived(
 		job && (job as ApiJob & { tool?: string }).tool === 'laser'
@@ -141,6 +162,14 @@
 			{/if}
 		{:else if job.status === 'queued' || job.status === 'slicing'}
 			<p>Slicing in progress ({job.status}). This page updates automatically.</p>
+		{/if}
+		{#if showModel && modelFile}
+			<PlateView
+				file={modelFile}
+				bed={jobBed}
+				fixed
+				asPlaced={!!(job as ApiJob & { placed?: boolean }).placed}
+			/>
 		{/if}
 		<h3>Log</h3>
 		<JobLog id={job.id} status={job.status} />
