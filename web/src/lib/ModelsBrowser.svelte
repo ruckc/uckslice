@@ -230,8 +230,7 @@
 	const isFolder = (n: TreeNode) => n.id.startsWith('f:');
 	const isModel = (n: TreeNode) => n.id.startsWith('m:');
 	/** 3D models go to the slicer, laser designs (SVG, PNG, JPEG) to the laser page */
-	const workHref = (m: Pick<Model, 'id' | 'kind'>) =>
-		`/models/${m.id}/${m.kind === 'mesh' ? 'slice' : 'laser'}`;
+	const workHref = (m: Pick<Model, 'id' | 'kind'>) => `/models/${m.id}`;
 	/** uckslice's own: the Calibration folder and the benchmark models in it can't be moved */
 	const locked = (n: TreeNode) =>
 		isFolder(n) ? !!(n.data as FolderNode).locked : isModel(n) && !!(n.data as Model).benchmark;

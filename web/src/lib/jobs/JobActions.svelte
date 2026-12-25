@@ -6,12 +6,15 @@
 		job,
 		printers,
 		onchange,
-		ondeleted
+		ondeleted,
+		view = true
 	}: {
 		job: ApiJob;
 		printers: { id: string; name: string }[];
 		onchange?: () => void;
 		ondeleted?: () => void;
+		/** show the View link (lists of jobs; not on the job itself) */
+		view?: boolean;
 	} = $props();
 
 	let busy = $state(false);
@@ -44,7 +47,15 @@
 </script>
 
 <div class="actions">
-	<Button size="sm" variant="minimal" href={`/jobs/${job.id}`}>View</Button>
+	{#if view}
+		<Button
+			size="sm"
+			variant="minimal"
+			href={job.model_id ? `/models/${job.model_id}/jobs/${job.id}` : `/jobs/${job.id}`}
+		>
+			View
+		</Button>
+	{/if}
 	{#if ready}
 		<Button
 			size="sm"

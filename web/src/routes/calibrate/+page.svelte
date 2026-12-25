@@ -140,13 +140,13 @@
 					<Button
 						intent="primary"
 						disabled={!b.model_id}
-						href={`/models/${b.model_id}/slice`}
+						href={`/models/${b.model_id}`}
 						data-testid={`run-${b.key}`}
 					>
 						Open in the slicer
 					</Button>
-					<Button variant="minimal" disabled={!b.model_id} href={`/models/${b.model_id}`}>
-						Model
+					<Button variant="minimal" disabled={!b.model_id} href={`/models/${b.model_id}/details`}>
+						Details
 					</Button>
 				</div>
 			</Card>

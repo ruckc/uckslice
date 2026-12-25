@@ -2,9 +2,12 @@
 
 uckslice keeps a catalog of the models you print. For each model it keeps every G-code version sliced from it (with the exact
 settings and slicer build) and a log of every print with your success/failure verdict. Models are organized in nested
-folders and with free-form tags. The catalog is the start page: upload a model there (one file opens straight in the
-slicer), then slice it from its page. Web UI paths: `/models` (all), `/models/unfiled`, `/models/folders/<id>`,
-`/models/<id>` and the slicer `/models/<id>/slice`; `/` redirects to `/models`. The left panel is one tree of folders and
+folders and with free-form tags. The catalog is the start page: upload a model there (one file opens straight on its
+page), then slice it on its page. Web UI paths: `/models` (all), `/models/unfiled`, `/models/folders/<id>`; a model's
+one page is `/models/<id>` (the workspace: settings, the bed, Slice, and the selected slice's progress, G-code and
+Send), `/models/<id>/jobs/<job>` (the workspace with one of its slices) and `/models/<id>/details` (name, folder, tags,
+notes, G-code versions, prints). `/jobs/<job>` (the Jobs list, uckprint's links back) opens the job on its model's page;
+the old `/models/<id>/slice` and `/models/<id>/laser` land on the workspace; `/` redirects to `/models`. The left panel is one tree of folders and
 model files with search in its title bar (matches show under their folders) and a **New folder** button. Code: `api/uckslice/catalog.py`;
 schema: migration `0004_catalog.sql`.
 
@@ -14,7 +17,7 @@ schema: migration `0004_catalog.sql`.
   name) returns the existing entry. Files live content-addressed under `<data_dir>/catalog/<sha256>/<filename>`; a slice
   job gets a hard link (a copy across filesystems) in its own directory.
 - **Every slice lands in the catalog.** `POST /api/jobs` with a new `model` upload catalogs it (unfiled) and links the job.
-  Slicing from the catalog (the model page's **Slice this model**, i.e. `/models/<id>/slice`, or `model_id` on
+  Slicing from the catalog (**Slice** on the model's page, `/models/<id>`, or `model_id` on
   `POST /api/jobs` / MCP `submit_slice_job`) links the job to that model; when the plate re-arranged the model the
   uploaded copy is sliced, still as a version of the same model.
 - **Position.** The slicer page uploads the plate's arrangement with `placed=true`, so Orca slices it where the plate

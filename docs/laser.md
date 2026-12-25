@@ -4,7 +4,7 @@ uckslice makes laser G-code itself (no slicer) for printers with a laser toolhea
 1.6 W or 10 W module. A laser job is a G-code version of a **design** in the catalog, like a slice job is of a 3D
 model, and it is sent to uckprint held: it starts only when released at the machine.
 Code: `api/uckslice/laser.py` (generator), `api/uckslice/laser_api.py` (API), `profiles/laser/materials.yaml`
-(presets); web: `/models/<id>/laser`. Schema: migration `0009_laser_jobs.sql` (`jobs.tool`, `jobs.laser`).
+(presets); web: the design's page, `/models/<id>` (the Laser tab). Schema: migration `0009_laser_jobs.sql` (`jobs.tool`, `jobs.laser`).
 
 ## Designs
 

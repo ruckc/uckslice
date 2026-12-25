@@ -4,7 +4,7 @@ Benchmarks are test prints that tune a printer for a nozzle and filament. Each o
 **Calibration** folder, added at startup with the default sweep (`UCKSLICE_SEED_BENCHMARKS=0` skips it). The models are
 printer-neutral, centered on the origin: one per benchmark. They are uckslice's own: the folder and its models can't be
 renamed, moved, re-tagged or deleted, nothing else can be put in the folder (403), and the print log on them works as
-usual. Open one in the slicer (`/models/<id>/slice`): instead of custom settings it shows the sweep (start, end,
+usual. Open one (`/models/<id>`): instead of custom settings it shows the sweep (start, end,
 step), and the plate shows what a run would slice for the chosen printer and values (`POST /api/benchmarks/{key}/preview`);
 the first layer is generated for that printer's bed. The plate starts it at the bed's center; you can move it and turn
 it about Z (tilting and scaling are locked, because sections are by height; the first layer can't move at all, it
