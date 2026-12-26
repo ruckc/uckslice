@@ -17,7 +17,7 @@ Without URL and token the printer cards say "not configured", readiness reads `n
 
 | Step | uckslice | uckprint call |
 |---|---|---|
-| Send (`POST /api/jobs/{id}/send`, `resend`, MCP `send_job_to_printer`) | background worker, `jobs.send_status` | `POST /jobs` multipart (`job` JSON, `file`) with `hold: true`, `requirements {nozzle, filament}`, `source {system: uckslice, ref: <job id>, url}`, `Idempotency-Key: uckslice-job-<id>-<random per send>` (a restart retry reuses it) |
+| Send (`POST /api/jobs/{id}/send`, `resend`, MCP `send_job_to_printer`) | background worker, `jobs.send_status`; only to the printer the job was sliced for (another printer: 422, slice again) | `POST /jobs` multipart (`job` JSON, `file`) with `hold: true`, `requirements {nozzle, filament}`, `source {system: uckslice, ref: <job id>, url}`, `Idempotency-Key: uckslice-job-<id>-<random per send>` (a restart retry reuses it) |
 | Start (MCP `start_print`, confirm-gated) | checks the job was sent to that printer | `PATCH /jobs/{uckprint id}` `{"hold": false, "require_ready": true}`; 409 `printer_not_ready` / `requirements_mismatch` becomes the tool error with the operator action to request |
 | Readiness (Printers page, `GET/PUT /api/printers/{id}/readiness`) | validates filament and nozzle ids; resolves open operator requests on `ready` | `GET/PUT /printers/{id}/readiness` |
 | Status (`GET /api/printers/{id}/status`, MCP `get_printer_status`) | maps to the card's shape | `GET /printers/{id}` (connection, state, heaters, current job, progress, queue) |

@@ -39,7 +39,7 @@ class DraftBody(BaseModel):
 
 
 class ResendRequest(BaseModel):
-    printer: str
+    printer: str | None = None  # the job's own printer (the only one it can go to); kept for older clients
 
 
 def create_app(settings: Settings | None = None, engine: EngineAdapter | None = None,
@@ -246,8 +246,8 @@ def create_app(settings: Settings | None = None, engine: EngineAdapter | None = 
     @app.post("/api/jobs/{jid}/resend", status_code=202)
     def resend_job(jid: int, body: ResendRequest, request: Request):
         st = request.app.state
-        raw_job(st, jid)
-        enqueue_send(st, request, jid, body.printer)
+        j = raw_job(st, jid)
+        enqueue_send(st, request, jid, body.printer or j["printer"])
         return job_view(st, jid)
 
     @app.get("/api/jobs/{jid}/gcode")

@@ -33,7 +33,8 @@ tables, plus the OctoPrint-era printer_cfg, printer_readiness and watcher_state 
 background send to uckprint (#29). `sent` stays true once a send succeeded. A separate worker thread
 (`send_queue.SendQueue`) does the upload so a slow upload never blocks slicing; on startup rows left in
 `queued`/`sending` are requeued. `POST /api/jobs/{id}/send|resend` return 202 immediately; re-sending while
-`queued`/`sending` returns 409.
+`queued`/`sending` returns 409. A job goes only to the printer it was sliced for (`jobs.printer`; `resend` takes no other
+printer, 422): G-code is made for one machine.
 
 ## uckprint (0003)
 

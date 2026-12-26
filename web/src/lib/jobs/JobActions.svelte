@@ -44,6 +44,7 @@
 
 	const ready = $derived(job.status === 'done');
 	const sending = $derived(isSending(job));
+	const printerName = $derived(printers.find((p) => p.id === job.printer)?.name ?? job.printer);
 </script>
 
 <div class="actions">
@@ -70,17 +71,16 @@
 			Download
 		</Button>
 	{/if}
-	{#each printers as p (p.id)}
-		<Button
-			size="sm"
-			variant="tonal"
-			disabled={!ready || busy || sending}
-			disabledReason={sending ? 'Upload in progress' : 'G-code is not ready'}
-			onclick={() => resend(p.id, p.name)}
-		>
-			Send to {p.name}
-		</Button>
-	{/each}
+	<!-- G-code is made for one printer: it goes only there (slice again for another) -->
+	<Button
+		size="sm"
+		variant="tonal"
+		disabled={!ready || busy || sending}
+		disabledReason={sending ? 'Upload in progress' : 'G-code is not ready'}
+		onclick={() => resend(job.printer, printerName)}
+	>
+		Send to {printerName}
+	</Button>
 	<ConfirmPopover
 		message={`Delete job ${job.id} and its files?`}
 		confirmLabel="Delete"

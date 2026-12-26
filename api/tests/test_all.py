@@ -255,15 +255,19 @@ def test_gcode_log_delete_resend(client, settings, uckprint):
     assert r.status_code == 200 and "cube.gcode" in r.headers["content-disposition"] and r.content
     lg = client.get(f"/api/jobs/{jid}/log").json()
     assert lg["id"] == jid and lg["status"] == "done" and isinstance(lg["log"], str)
-    # resend to the *other* printer: a new attempt, so a new Idempotency-Key and a new held uckprint job
+    # a job goes only to the printer it was sliced for (ender5), never another
     assert client.post(f"/api/jobs/{jid}/resend", json={"printer": "nope"}).status_code == 422
     r = client.post(f"/api/jobs/{jid}/resend", json={"printer": "a350"})
+    assert r.status_code == 422 and "sliced for" in r.json()["detail"]
+    assert client.get(f"/api/jobs/{jid}").json()["send_status"] is None
+    # resend: a new attempt, so a new Idempotency-Key and a new held uckprint job
+    r = client.post(f"/api/jobs/{jid}/resend", json={})
     assert r.status_code == 202
     j = wait_sent(client, jid)
-    assert j["sent"] is True and j["send_printer"] == "a350" and j["uckprint_job_id"] == "j_1"
-    assert uckprint.jobs["j_1"]["spec"]["printer"] == "a350" and uckprint.jobs["j_1"]["state"] == "held"
+    assert j["sent"] is True and j["send_printer"] == "ender5" and j["uckprint_job_id"] == "j_1"
+    assert uckprint.jobs["j_1"]["spec"]["printer"] == "ender5" and uckprint.jobs["j_1"]["state"] == "held"
     uckprint.fail_submit = uckprint.problem(422, "invalid_gcode", "no G-code moves")
-    assert client.post(f"/api/jobs/{jid}/resend", json={"printer": "a350"}).status_code == 202
+    assert client.post(f"/api/jobs/{jid}/resend", json={"printer": "ender5"}).status_code == 202
     j = wait_sent(client, jid)
     assert j["send_status"] == "failed" and "422" in j["send_error"] and "no G-code moves" in j["send_error"]
     assert j["sent"] is False and j["uckprint_job_id"] is None
@@ -281,7 +285,7 @@ def test_gcode_not_ready_and_resend_failed(client):
     jid = make_job(client, filament="nope")
     wait_done(client, jid)
     assert client.get(f"/api/jobs/{jid}/gcode").status_code == 409
-    assert client.post(f"/api/jobs/{jid}/resend", json={"printer": "a350"}).status_code == 409
+    assert client.post(f"/api/jobs/{jid}/resend", json={"printer": "ender5"}).status_code == 409
     assert "missing profile" in client.get(f"/api/jobs/{jid}/log").json()["error"]
     assert client.get("/api/jobs/9999/gcode").status_code == 404
     assert client.delete(f"/api/jobs/{jid}").status_code == 204

@@ -50,6 +50,11 @@ class SendQueue:
             raise SendError(404, "no such job")
         if pid not in self.printers:
             raise SendError(422, "unknown printer")
+        if pid != j["printer"]:
+            # G-code is made for one printer (bed, kinematics, start G-code, toolhead): never another
+            sliced_for = self.printers.get(j["printer"], {}).get("name", j["printer"])
+            raise SendError(422, f"job {jid} was sliced for {sliced_for}; slice the model again for "
+                                 f"{self.printers[pid]['name']}")
         if j["status"] != "done" or not j["gcode_path"] or not Path(j["gcode_path"]).is_file():
             raise SendError(409, f"job is {j['status']}, not done")
         tool = j.get("tool") or "fdm"

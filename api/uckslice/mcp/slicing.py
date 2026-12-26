@@ -263,7 +263,8 @@ def register(mcp, deps: Deps) -> None:
                               idempotent=True, open_world=True))
     async def send_job_to_printer(job_id: int, printer: str | None = None) -> dict:
         """Upload a finished job's G-code to uckprint as a HELD job in the printer's queue. This NEVER starts a
-        print; use start_print (which needs confirm) for that. Each call makes a new uckprint job. printer defaults to the job's own printer.
+        print; use start_print (which needs confirm) for that. Each call makes a new uckprint job. A job goes only to the printer it was sliced for
+        (printer, if given, must be that one; to print elsewhere, slice the model again for that printer).
         The upload runs in the background; this waits up to about 60 s and returns send_status
         (sent | failed | sending/queued if still running; check get_job's send_status later)."""
         st = deps.st
