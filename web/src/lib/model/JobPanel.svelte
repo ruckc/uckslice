@@ -83,10 +83,10 @@
 			work origin: set the origin and the focus at the machine before releasing it.
 		</p>
 	{/if}
-	{#if job.benchmark}
+	{#if job.benchmark?.key}
 		<div class="bench">
 			<p>Calibration: {BENCH_NAMES[job.benchmark.key] ?? job.benchmark.key}</p>
-			{#if job.benchmark.sections.length}
+			{#if job.benchmark.sections?.length}
 				<table>
 					<thead><tr><th>Part of the print</th><th>Value</th></tr></thead>
 					<tbody>

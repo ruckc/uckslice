@@ -181,6 +181,8 @@
 		class="form"
 		onsubmit={(e) => {
 			e.preventDefault();
+			// Enter in a Custom settings field submits this form too (the dialog sits inside it): not a slice
+			if (document.activeElement?.closest('dialog')) return;
 			slice();
 		}}
 	>
@@ -217,6 +219,7 @@
 				brick={brickLayers}
 				bind:overrides
 				bind:derivedId={derivedProfile}
+				onslice={() => void slice()}
 			/>
 		{/if}
 		<Button

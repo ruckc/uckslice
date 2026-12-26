@@ -11,7 +11,8 @@
 		filament,
 		brick = false,
 		overrides = $bindable({}),
-		derivedId = $bindable(null)
+		derivedId = $bindable(null),
+		onslice
 	}: {
 		printer: string | null;
 		nozzle: number | string | null;
@@ -19,6 +20,8 @@
 		brick?: boolean;
 		overrides?: Values;
 		derivedId?: string | null;
+		/** slice with these settings, from the Custom settings dialog */
+		onslice?: () => void;
 	} = $props();
 
 	const combo = $derived(
@@ -175,7 +178,20 @@
 	/>
 	{#snippet footer()}
 		<Button variant="tonal" onclick={() => (overrides = {})} disabled={!count}>Reset all</Button>
-		<Button onclick={() => (open = false)}>Done</Button>
+		<Button variant={onslice ? 'tonal' : undefined} onclick={() => (open = false)}>Done</Button>
+		{#if onslice}
+			<Button
+				intent="primary"
+				disabled={validation?.ok === false}
+				disabledReason="Fix the settings marked in red first"
+				onclick={() => {
+					open = false;
+					onslice();
+				}}
+			>
+				Slice
+			</Button>
+		{/if}
 	{/snippet}
 </Dialog>
 
