@@ -13,8 +13,11 @@ shift 2
 mkdir -p "$out"
 work=$(mktemp -d)
 nm -D --undefined-only "$bin" | awk '{print $2}' | sed 's/@.*//' | sort -u > "$work/und"
+# to a file first: `ldconfig -p | grep -m1` closes the pipe early, and under pipefail ldconfig's SIGPIPE (exit 141)
+# failed the build whenever grep won the race
+ldconfig -p > "$work/ldconfig"
 for so in "$@"; do
-  real=$(ldconfig -p | grep -m1 -P "\t${so//./\\.} " | sed 's/.*=> //')
+  real=$(grep -m1 -P "\t${so//./\\.} " "$work/ldconfig" | sed 's/.*=> //')
   [ -n "$real" ] || { echo "gen-stubs: $so is not installed" >&2; exit 1; }
   readelf -W --dyn-syms "$real" | awk '$7 != "UND" && NF >= 8 {print $8, $4, $3}' | sed 's/@[^ ]*//' \
     | sort -u | awk 'NR == FNR {u[$1]; next} ($1 in u)' "$work/und" - > "$work/syms"

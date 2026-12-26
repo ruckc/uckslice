@@ -4,12 +4,14 @@ name: app-images
 # Image names have no org/user path: the registry attributes them to the repository owner.
 # --pull picks up new base images (web: distroless Node LTS, rebuilt by Google with Debian fixes); for the api,
 # UPGRADE_EPOCH (the UTC date) also reruns the apt upgrade layer daily instead of reusing a cached one.
-# Layer cache: runners are ephemeral, so every stage's layers go to a registry cache (<image>:buildcache, mode=max)
-# through a docker-container buildx builder; a code-only push rebuilds only the last layers.
+# Layer cache: runners are ephemeral, so the cache comes from the registry. Images carry inline cache metadata
+# (BUILDKIT_INLINE_CACHE=1) so --cache-from <image>:latest really reuses the final stage's layers. TODO: a buildx
+# registry cache (mode=max, every stage) needs the builder container to trust enzarb.io's CA; the step below prints
+# where the runner keeps it.
 on:
   push:
     branches: [main]
-    paths: ['api/**', 'web/**', 'profiles/**', '.github/workflows/app-images.yml']
+    paths: ['api/**', 'web/**', 'profiles/**', 'engine/orca/gen-stubs.sh', '.github/workflows/app-images.yml']
   workflow_dispatch:
 
 permissions:
@@ -22,27 +24,32 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build and push api
         run: |
-          docker buildx create --name uckslice --driver docker-container --use >/dev/null 2>&1 || docker buildx use uckslice
+          # where this runner trusts enzarb.io from (paths only), for the buildx registry cache
+          ls -l /etc/docker/certs.d/ /etc/docker/certs.d/enzarb.io/ 2>&1 | head -20 || true
+          docker info --format '{{json .RegistryConfig.IndexConfigs}} insecure={{json .RegistryConfig.InsecureRegistryCIDRs}}' || true
+          ls ~/.docker/ 2>&1 | head; grep -o '"credsStore"[^,]*\|"auths"' ~/.docker/config.json 2>/dev/null | head -3 || true
+          docker pull enzarb.io/uckslice-api:latest || true
           # pin the engine by digest: the api records it on every slice job
           docker pull ghcr.io/ruckc/uckslice-orca:latest
           ENGINE=$(docker inspect --format '{{index .RepoDigests 0}}' ghcr.io/ruckc/uckslice-orca:latest)
           echo "engine: $ENGINE"
-          docker buildx build --pull --push --build-arg UPGRADE_EPOCH=$(date -u +%Y%m%d) --build-arg ORCA_IMAGE=$ENGINE \
-            -f api/Dockerfile \
-            --cache-from type=registry,ref=enzarb.io/uckslice-api:buildcache \
-            --cache-to type=registry,ref=enzarb.io/uckslice-api:buildcache,mode=max,image-manifest=true,oci-mediatypes=true \
+          docker build --pull --build-arg BUILDKIT_INLINE_CACHE=1 --build-arg UPGRADE_EPOCH=$(date -u +%Y%m%d) \
+            --build-arg ORCA_IMAGE=$ENGINE -f api/Dockerfile --cache-from enzarb.io/uckslice-api:latest \
             -t enzarb.io/uckslice-api:${{ github.sha }} -t enzarb.io/uckslice-api:latest .
+          docker push enzarb.io/uckslice-api:${{ github.sha }}
+          docker push enzarb.io/uckslice-api:latest
   web:
     runs-on: enzarb
     steps:
       - uses: actions/checkout@v4
       - name: Build and push web
         run: |
-          docker buildx create --name uckslice --driver docker-container --use >/dev/null 2>&1 || docker buildx use uckslice
+          docker pull enzarb.io/uckslice-web:latest || true
           # always the current Node.js LTS: the major of node:lts picks the build and distroless runtime images
           NODE_MAJOR=$(docker run --rm --pull always node:lts-alpine node -p 'process.versions.node.split(".")[0]')
           echo "Node.js LTS major: $NODE_MAJOR"
-          docker buildx build --pull --push --build-arg NODE_MAJOR=$NODE_MAJOR \
-            --cache-from type=registry,ref=enzarb.io/uckslice-web:buildcache \
-            --cache-to type=registry,ref=enzarb.io/uckslice-web:buildcache,mode=max,image-manifest=true,oci-mediatypes=true \
+          docker build --pull --build-arg BUILDKIT_INLINE_CACHE=1 --build-arg NODE_MAJOR=$NODE_MAJOR \
+            --cache-from enzarb.io/uckslice-web:latest \
             -t enzarb.io/uckslice-web:${{ github.sha }} -t enzarb.io/uckslice-web:latest web
+          docker push enzarb.io/uckslice-web:${{ github.sha }}
+          docker push enzarb.io/uckslice-web:latest
