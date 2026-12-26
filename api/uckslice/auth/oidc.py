@@ -5,6 +5,7 @@ and three plain HTTP calls, PyJWT is already in the dependency tree (the mcp SDK
 module on httpx is easier to audit and to test against an in-process fake IdP than a full OAuth framework."""
 import asyncio
 import time
+from pathlib import Path
 
 import httpx
 import jwt
@@ -109,7 +110,15 @@ class OIDC:
         data = {"grant_type": "authorization_code", "code": code, "redirect_uri": self.callback_url,
                 "client_id": self.p.client_id, "code_verifier": code_verifier}
         auth = None
-        if self.p.client_secret:
+        if self.p.client_assertion_file:
+            # re-read every time: the kubelet rotates the projected token
+            try:
+                assertion = Path(self.p.client_assertion_file).read_text().strip()
+            except OSError as e:
+                raise OIDCError(f"cannot read the client assertion: {e}") from e
+            data["client_assertion_type"] = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer"
+            data["client_assertion"] = assertion
+        elif self.p.client_secret:
             auth = httpx.BasicAuth(self.p.client_id, self.p.client_secret)
             data.pop("client_id")
         try:

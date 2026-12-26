@@ -23,6 +23,8 @@ class FakeIdP:
         self.key = _kp()
         self.codes: dict[str, dict] = {}
         self.fail_token = False
+        self.iss_param = False  # advertise authorization_response_iss_parameter_supported (RFC 9207)
+        self.token_requests: list[dict] = []  # form fields (+ "basic" auth header) of each /token call
         self.app = Starlette(routes=[
             Route("/.well-known/openid-configuration", self.discovery),
             Route("/jwks", self.jwks),
@@ -49,7 +51,8 @@ class FakeIdP:
     async def discovery(self, request):
         return JSONResponse({"issuer": self.issuer, "authorization_endpoint": f"{self.issuer}/authorize",
                              "token_endpoint": f"{self.issuer}/token", "jwks_uri": f"{self.issuer}/jwks",
-                             "userinfo_endpoint": f"{self.issuer}/userinfo"})
+                             "userinfo_endpoint": f"{self.issuer}/userinfo",
+                             **({"authorization_response_iss_parameter_supported": True} if self.iss_param else {})})
 
     async def jwks(self, request):
         jwk = RSAAlgorithm.to_jwk(self.key.public_key(), as_dict=True)
@@ -60,6 +63,7 @@ class FakeIdP:
 
     async def token(self, request):
         f = await request.form()
+        self.token_requests.append({**dict(f), "basic": request.headers.get("authorization")})
         rec = self.codes.pop(f.get("code", ""), None)
         if self.fail_token or not rec:
             return JSONResponse({"error": "invalid_grant"}, status_code=400)

@@ -100,7 +100,8 @@ async def login(request: Request, provider: str | None = None, next: str | None 
 
 
 @router.get("/auth/{provider}/callback")
-async def callback(request: Request, provider: str, code: str | None = None, state: str | None = None, error: str | None = None):
+async def callback(request: Request, provider: str, code: str | None = None, state: str | None = None,
+                   error: str | None = None, iss: str | None = None):
     cfg, st = _cfg(request), request.app.state
     flow = st.signer.load("flow", request.cookies.get(FLOW_COOKIE))
     if not flow or not state or not hmac.compare_digest(str(flow["state"]), state):
@@ -114,6 +115,12 @@ async def callback(request: Request, provider: str, code: str | None = None, sta
     if not prov or not oidc:
         return page("Sign-in failed", "<p>Unknown provider.</p>", 400)
     try:
+        # RFC 9207: the authorization response names its issuer (mix-up defence); required when advertised
+        disc = await oidc.discovery()
+        if iss is not None and iss.rstrip("/") != str(disc["issuer"]).rstrip("/"):
+            raise OIDCError(f"authorization response from issuer {iss!r}")
+        if iss is None and disc.get("authorization_response_iss_parameter_supported"):
+            raise OIDCError("authorization response has no iss")
         tok = await oidc.exchange_code(code, flow["verifier"])
         claims = await oidc.verify_id_token(tok["id_token"], flow["nonce"])
         if (prov.allowed_groups and claims.get(prov.groups_claim) is None) or not claims.get("email"):

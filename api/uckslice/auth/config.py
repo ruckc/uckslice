@@ -37,7 +37,11 @@ class Provider:
     issuer: str
     client_id: str
     client_secret: str | None = None
+    # a file holding a JWT client assertion, re-read for every token request (auth.ruck.io: the pod's projected
+    # ServiceAccount token, audience = the issuer; sent as client_assertion, jwt-bearer type)
+    client_assertion_file: str | None = None
     scopes: str = "openid email profile"
+    allowed_subs: list[str] = field(default_factory=list)  # exact `sub` values (opaque ids, safe to configure)
     allowed_emails: list[str] = field(default_factory=list)  # exact, or "*@domain.tld"
     allowed_domains: list[str] = field(default_factory=list)  # matched against the `hd` (hosted domain) claim
     allowed_groups: list[str] = field(default_factory=list)
@@ -45,7 +49,7 @@ class Provider:
 
     @property
     def has_allow_rules(self) -> bool:
-        return bool(self.allowed_emails or self.allowed_domains or self.allowed_groups)
+        return bool(self.allowed_emails or self.allowed_domains or self.allowed_groups or self.allowed_subs)
 
     def _truthy_claim(self, v) -> bool:
         return v is True or (isinstance(v, str) and v.lower() == "true")
@@ -53,6 +57,8 @@ class Provider:
     def allows(self, claims: dict) -> bool:
         """Deny by default when any rule is configured; with no rules every authenticated user is allowed."""
         if not self.has_allow_rules:
+            return True
+        if claims.get("sub") and str(claims["sub"]) in self.allowed_subs:
             return True
         email = str(claims.get("email") or "").lower()
         if email and self._truthy_claim(claims.get("email_verified")):
@@ -75,9 +81,10 @@ def _provider_from_env(pid: str, e) -> Provider:
         return (e.get(pre + k) or "").strip() or default
 
     return Provider(
-        id=pid, label=g("LABEL", "Google" if pid == "google" else pid),
+        id=pid, label=g("LABEL", {"google": "Google", "ruckio": "ruck.io"}.get(pid, pid)),
         issuer=g("ISSUER", GOOGLE_ISSUER if pid == "google" else ""), client_id=g("CLIENT_ID", ""),
-        client_secret=e.get(pre + "CLIENT_SECRET") or None, scopes=g("SCOPES", "openid email profile"),
+        client_secret=e.get(pre + "CLIENT_SECRET") or None, client_assertion_file=g("CLIENT_ASSERTION_FILE"),
+        scopes=g("SCOPES", "openid email profile"), allowed_subs=_csv(e.get(pre + "ALLOWED_SUBS")),
         allowed_emails=[x.lower() for x in _csv(e.get(pre + "ALLOWED_EMAILS"))],
         allowed_domains=[x.lower() for x in _csv(e.get(pre + "ALLOWED_DOMAINS"))],
         allowed_groups=_csv(e.get(pre + "ALLOWED_GROUPS")), groups_claim=g("GROUPS_CLAIM", "groups"))
@@ -159,7 +166,7 @@ class AuthConfig:
             raise AuthConfigError("authentication is required but not configured: " + "; ".join(probs))
         for p in self.providers:
             if not p.has_allow_rules:
-                log.warning("OIDC provider %r has NO allow rule (ALLOWED_EMAILS/_DOMAINS/_GROUPS): every user who "
+                log.warning("OIDC provider %r has NO allow rule (ALLOWED_EMAILS/_DOMAINS/_GROUPS/_SUBS): every user who "
                             "can authenticate there is allowed in. Configure one.", p.id)
         if self.public_url.startswith("http://") and urlsplit(self.public_url).hostname not in ("localhost", "127.0.0.1"):
             log.warning("UCKSLICE_PUBLIC_URL is plain http: session cookies are not marked Secure.")

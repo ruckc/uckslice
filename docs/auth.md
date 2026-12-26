@@ -24,6 +24,20 @@ logs a warning at startup. Always set a rule.
 
 Users are stored in `users` keyed by `(provider, sub)` with email, name, picture and `last_login`.
 
+## auth.ruck.io (the ruck.io identity provider)
+
+The login of choice (`UCKSLICE_OIDC_PROVIDERS=ruckio,google`; Google stays as a fallback until the switch is done).
+The client is declared, not created by hand: `deploy/k8s/base/oidcclient.yaml` is an `OidcClient` (auth-operator,
+ruckc/auth) with `accessPolicy: admins_only`, redirect `https://slice.ruck.io/auth/ruckio/callback`, and its client
+ID derived as `rio_` + base32(SHA-256("env-uckslice/uckslice"))[:26] (`UCKSLICE_OIDC_RUCKIO_CLIENT_ID`). There is no
+client secret: the api pod runs as its own ServiceAccount `uckslice-api` (no automatic token) and mounts one projected
+token, audience `https://auth.ruck.io`, 1 h, at `/var/run/secrets/auth.ruck.io/token`
+(`UCKSLICE_OIDC_RUCKIO_CLIENT_ASSERTION_FILE`). It goes to the token endpoint as `client_assertion` with type
+`urn:ietf:params:oauth:client-assertion-type:jwt-bearer`, re-read on every login because the kubelet rotates it.
+Callbacks check the RFC 9207 `iss` parameter (required when the IdP advertises it) besides state, PKCE and nonce.
+uckslice also enforces its own allow rule after login: the verified email (`UCKSLICE_OIDC_RUCKIO_ALLOWED_EMAILS`,
+from the same Secret key as Google's) or `UCKSLICE_OIDC_<ID>_ALLOWED_SUBS` (opaque subject ids).
+
 ## Google (first provider)
 
 1. Google Cloud Console, APIs & Services, Credentials, Create OAuth client ID, type **Web application**.

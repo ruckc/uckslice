@@ -1,0 +1,25 @@
+# auth.ruck.io login client for the web (auth-operator registers it; ruckc/auth docs/design.md). No secret: the api
+# authenticates with its projected ServiceAccount token (audience https://auth.ruck.io) as a jwt-bearer client
+# assertion. Only auth.ruck.io admins get in (the owner); uckslice also checks the verified email itself.
+apiVersion: auth.ruck.io/v1alpha1
+kind: OidcClient
+metadata:
+  name: uckslice
+spec:
+  clientName: uckslice
+  clientUri: https://slice.ruck.io
+  redirectUris: [https://slice.ruck.io/auth/ruckio/callback]
+  postLogoutRedirectUris: [https://slice.ruck.io/]
+  public: false
+  serviceAccountName: uckslice-api
+  requirePkce: true
+  scopes: [openid, profile, email]
+  accessPolicy: admins_only
+---
+# the api's own identity (enzarb: one ServiceAccount per workload); its token is mounted only as the projected
+# auth.ruck.io assertion, never automatically
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: uckslice-api
+automountServiceAccountToken: false

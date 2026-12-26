@@ -13,7 +13,8 @@ spec:
     metadata:
       labels: {app.kubernetes.io/name: uckslice-api}
     spec:
-      automountServiceAccountToken: false
+      serviceAccountName: uckslice-api
+      automountServiceAccountToken: false   # only the projected auth.ruck.io token below is mounted
       imagePullSecrets: [{name: enzarb-registry}]   # enzarb: exactly this environment's pull secret for enzarb.io images
       securityContext:
         runAsNonRoot: true
@@ -45,6 +46,9 @@ spec:
               valueFrom: {secretKeyRef: {name: uckslice-secrets, key: UCKSLICE_VAPID_PRIVATE_KEY, optional: true}}
             - name: UCKSLICE_OIDC_GOOGLE_ALLOWED_EMAILS
               valueFrom: {secretKeyRef: {name: uckslice-secrets, key: UCKSLICE_OIDC_GOOGLE_ALLOWED_EMAILS, optional: true}}
+            # auth.ruck.io admits only its admins; uckslice also requires the same verified email (same Secret key)
+            - name: UCKSLICE_OIDC_RUCKIO_ALLOWED_EMAILS
+              valueFrom: {secretKeyRef: {name: uckslice-secrets, key: UCKSLICE_OIDC_GOOGLE_ALLOWED_EMAILS}}
             # + UCKSLICE_DATABASE_URL, added by the db-* overlay
           startupProbe:
             httpGet: {path: /api/health, port: http}
@@ -76,6 +80,7 @@ spec:
             - {name: data, mountPath: /data}
             - {name: tmp, mountPath: /tmp}
             - {name: printers, mountPath: /etc/uckslice, readOnly: true}
+            - {name: auth-ruckio, mountPath: /var/run/secrets/auth.ruck.io, readOnly: true}
       volumes:
         - name: data
           persistentVolumeClaim: {claimName: uckslice-data}
@@ -83,6 +88,11 @@ spec:
           emptyDir: {sizeLimit: 3Gi}
         - name: printers
           configMap: {name: uckslice-printers}
+        # client assertion for auth.ruck.io's token endpoint: re-read on every login, the kubelet rotates it
+        - name: auth-ruckio
+          projected:
+            sources:
+              - serviceAccountToken: {path: token, audience: "https://auth.ruck.io", expirationSeconds: 3600}
 ---
 apiVersion: v1
 kind: Service

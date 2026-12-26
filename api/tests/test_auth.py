@@ -468,3 +468,67 @@ def test_upstream_jwt_when_trusted(settings, idp):
                     upstream_token(idp, PUBLIC_URL + "/mcp", iss="https://evil.test"),
                     upstream_token(idp, PUBLIC_URL + "/mcp", email="mallory@example.com")):
             assert c.post("/mcp", json=INIT, headers={**MCP_HDRS, "Authorization": f"Bearer {bad}"}).status_code == 401
+
+
+# ---- auth.ruck.io: ServiceAccount client assertion, RFC 9207 iss, allowed subs -----------------------------------
+def test_client_assertion_from_file_reread_each_time(settings, idp, tmp_path):
+    tokfile = tmp_path / "token"
+    tokfile.write_text("sa-token-1\n")
+    cfg = make_auth_config(httpx.ASGITransport(app=idp.app))
+    cfg.providers[0].client_secret = None
+    cfg.providers[0].client_assertion_file = str(tokfile)
+    with TestClient(create_app(settings, auth_config=cfg), anon=True) as c:
+        assert login(c, idp).status_code == 302
+        tokfile.write_text("sa-token-2\n")  # the kubelet rotated it
+        assert login(c, idp).status_code == 302
+    first, second = idp.token_requests
+    assert first["client_assertion"] == "sa-token-1" and second["client_assertion"] == "sa-token-2"
+    assert first["client_assertion_type"] == "urn:ietf:params:oauth:client-assertion-type:jwt-bearer"
+    assert first["client_id"] == "uck-client" and first["basic"] is None
+
+
+def test_client_assertion_file_missing_fails_closed(settings, idp, tmp_path):
+    cfg = make_auth_config(httpx.ASGITransport(app=idp.app))
+    cfg.providers[0].client_assertion_file = str(tmp_path / "nope")
+    with TestClient(create_app(settings, auth_config=cfg), anon=True) as c:
+        assert login(c, idp).status_code == 400
+        assert c.get("/auth/me").status_code == 401
+
+
+def _login_iss(c, idp, iss):
+    r = c.get("/auth/login?provider=fake&next=/jobs", follow_redirects=False)
+    q = parse_qs(urlsplit(r.headers["location"]).query)
+    code = idp.issue_code(q["code_challenge"][0], idp.id_claims(q["nonce"][0]))
+    extra = f"&iss={iss}" if iss is not None else ""
+    return c.get(f"/auth/fake/callback?code={code}&state={q['state'][0]}{extra}", follow_redirects=False)
+
+
+def test_authorization_response_iss(anon, idp):
+    assert _login_iss(anon, idp, "https://evil.test").status_code == 400  # mix-up: another issuer's response
+    assert _login_iss(anon, idp, None).status_code == 302  # not advertised: optional
+    idp.iss_param = True
+    anon.app.state.oidc["fake"]._disc = None  # re-read discovery
+    assert _login_iss(anon, idp, None).status_code == 400  # advertised: required
+    assert _login_iss(anon, idp, idp.issuer).status_code == 302
+
+
+def test_allowed_subs(settings, idp):
+    cfg = make_auth_config(httpx.ASGITransport(app=idp.app))
+    cfg.providers[0].allowed_emails = []
+    cfg.providers[0].allowed_subs = ["opaque-42"]
+    with TestClient(create_app(settings, auth_config=cfg), anon=True) as c:
+        assert login(c, idp, sub="someone-else").status_code == 403
+        assert login(c, idp, sub="opaque-42", email=None).status_code == 302
+
+
+def test_ruckio_from_env():
+    cfg = AuthConfig.from_env({"UCKSLICE_PUBLIC_URL": "https://s.example.com", "UCKSLICE_SESSION_SECRET": "x" * 40,
+                               "UCKSLICE_OIDC_PROVIDERS": "google,ruckio", "UCKSLICE_OIDC_GOOGLE_CLIENT_ID": "id",
+                               "UCKSLICE_OIDC_GOOGLE_CLIENT_SECRET": "s",
+                               "UCKSLICE_OIDC_RUCKIO_ISSUER": "https://auth.ruck.io",
+                               "UCKSLICE_OIDC_RUCKIO_CLIENT_ID": "rio_x",
+                               "UCKSLICE_OIDC_RUCKIO_CLIENT_ASSERTION_FILE": "/var/run/secrets/auth.ruck.io/token",
+                               "UCKSLICE_OIDC_RUCKIO_ALLOWED_SUBS": "a, b"})
+    r = cfg.provider("ruckio")
+    assert r.label == "ruck.io" and r.client_assertion_file.endswith("/token") and r.allowed_subs == ["a", "b"]
+    assert cfg.problems() == [] and cfg.callback_url("ruckio") == "https://s.example.com/auth/ruckio/callback"
