@@ -61,3 +61,20 @@ and the uckprint token never reaches the browser (`api/uckslice/camera.py`):
 Each printer card on the Printers page shows its cameras (`camera_ids` from the printer status) as a snapshot refreshed
 every 3 s while the tab is visible, with a **Live** toggle for the stream. uckprint starts pulling a camera only while
 someone watches, so the first frame after a quiet period takes about a second.
+
+## Firmware
+
+uckprint builds the printers' firmware into its image (today the Ender 5's Klipper MCU firmware for the BTT SKR Mini E3
+v3, from `deploy/klipper/firmware/*.config` in ruckc/uckprint, at the same Klipper commit as its klippy host). uckslice
+relays the downloads behind its login (`api/uckslice/firmware.py`), so everything about the printers is in one place:
+
+| Path | |
+|---|---|
+| `GET /api/firmware` | uckprint's images: name, description, Klipper version, SHA-256, size, and the uckslice printer it is for (by name prefix, `ender5-…`) |
+| `GET /api/firmware/{name}/firmware.bin` | the image, as `firmware.bin` (the name the board's bootloader looks for), with `X-Sha256` |
+| `GET /api/firmware/{name}/firmware.config` | the Klipper build config it was made from |
+
+The Printers page lists them under **Firmware** (hidden when uckprint has none or is unreachable) with the flashing steps:
+check the hash, copy `firmware.bin` to the root of a FAT32 SD card, insert it in the board and power-cycle; the file is
+renamed `FIRMWARE.CUR` when it worked. uckslice never flashes anything itself. Flash only a build from the same Klipper
+version uckprint's klippy runs.

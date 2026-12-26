@@ -108,6 +108,15 @@ class Uckprint:
         """GET /cameras/{id}/snapshot: one JPEG (uckprint waits up to 5 s for a fresh frame)."""
         return self._req("GET", f"/cameras/{cid}/snapshot", timeout=10)
 
+    # --- firmware -----------------------------------------------------------------------------
+    def firmware(self, timeout: float | None = None) -> list[dict]:
+        """GET /firmware: images uckprint built (name, description, klipper_version, sha256, size_bytes)."""
+        return (self._json("GET", "/firmware", timeout=timeout) or {}).get("firmware") or []
+
+    def firmware_file(self, name: str, file: str) -> httpx.Response:
+        """GET /firmware/{name}/{file}: firmware.bin (with X-Sha256) or firmware.config."""
+        return self._req("GET", f"/firmware/{name}/{file}", timeout=60)
+
     # --- jobs ---------------------------------------------------------------------------------
     def submit_job(self, path: Path, filename: str, job: dict, idempotency_key: str, actor: str | None = None,
                    timeout: float = 300) -> dict:

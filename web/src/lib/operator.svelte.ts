@@ -62,8 +62,20 @@ async function json<T>(url: string, init?: RequestInit): Promise<T> {
 	return res.status === 204 ? (undefined as T) : ((await res.json()) as T);
 }
 
+export interface Firmware {
+	name: string;
+	description: string;
+	klipper_version: string | null;
+	sha256: string | null;
+	size_bytes: number | null;
+	printer: string | null;
+	download_url: string;
+	config_url: string;
+}
+
 export const operatorApi = {
 	printers: () => json<PrinterInfo[]>('/api/printers'),
+	firmware: () => json<Firmware[]>('/api/firmware'),
 	filaments: async () => (await json<{ filaments: string[] }>('/api/profiles')).filaments,
 	status: (id: string) => json<PrinterStatus>(`/api/printers/${id}/status`),
 	readiness: (id: string) => json<Readiness>(`/api/printers/${id}/readiness`),

@@ -6,6 +6,7 @@
 		operatorApi,
 		poll,
 		refreshOpenRequests,
+		type Firmware,
 		type OperatorRequest,
 		type PrinterInfo
 	} from '../../lib/operator.svelte';
@@ -13,6 +14,7 @@
 	let printers = $state<PrinterInfo[]>([]);
 	let filaments = $state<string[]>([]);
 	let requests = $state<OperatorRequest[]>([]);
+	let firmware = $state<Firmware[]>([]);
 	let loaded = $state(false);
 	let error = $state('');
 
@@ -39,6 +41,11 @@
 				error = e instanceof Error ? e.message : String(e);
 			}
 			loaded = true;
+			// uckprint builds the images; without uckprint (or with none built) the section stays hidden
+			operatorApi
+				.firmware()
+				.then((f) => (firmware = f))
+				.catch(() => {});
 			await loadRequests();
 		})();
 		return poll(loadRequests);
@@ -96,6 +103,40 @@
 			<PrinterCard printer={p} {filaments} {requests} onchange={loadRequests} />
 		{/each}
 	</div>
+
+	{#if firmware.length}
+		<Panel title="Firmware" subtitle="Built by uckprint for the printer it drives">
+			<ul class="firmware" data-testid="firmware">
+				{#each firmware as f (f.name)}
+					<li>
+						<div class="fw-head">
+							<span>
+								<strong>{f.printer ? nameOf(f.printer) : f.name}</strong>
+								{f.description}
+								{#if f.klipper_version}<small>Klipper {f.klipper_version}</small>{/if}
+							</span>
+							<span class="fw-links">
+								<a href={f.config_url} download>Build config</a>
+								<a class="primary" href={f.download_url} download="firmware.bin">
+									Download firmware.bin{f.size_bytes
+										? ` (${Math.round(f.size_bytes / 1024)} KiB)`
+										: ''}
+								</a>
+							</span>
+						</div>
+						{#if f.sha256}
+							<p class="sha">SHA-256 <code>{f.sha256}</code></p>
+						{/if}
+						<p class="how">
+							Check the hash of the download, copy <code>firmware.bin</code> to the root of a FAT32
+							SD card, put the card in the printer's board and power-cycle it. When it worked, the
+							file on the card is renamed <code>FIRMWARE.CUR</code>.
+						</p>
+					</li>
+				{/each}
+			</ul>
+		</Panel>
+	{/if}
 </Page>
 
 <style>
@@ -105,6 +146,38 @@
 		gap: 1rem;
 		margin-top: 1rem;
 		align-items: start;
+	}
+	.firmware {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+		display: flex;
+		flex-direction: column;
+		gap: 1rem;
+	}
+	.fw-head {
+		display: flex;
+		justify-content: space-between;
+		align-items: baseline;
+		flex-wrap: wrap;
+		gap: 0.5rem 1rem;
+	}
+	.fw-links {
+		display: flex;
+		gap: 1rem;
+		align-items: baseline;
+	}
+	.fw-links .primary {
+		font-weight: 600;
+	}
+	.sha,
+	.how {
+		margin: 0.35rem 0 0;
+		font-size: 0.875rem;
+		color: var(--tr-on-surface-variant);
+	}
+	.sha code {
+		word-break: break-all;
 	}
 	.requests {
 		list-style: none;

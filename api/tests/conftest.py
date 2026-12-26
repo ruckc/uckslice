@@ -232,12 +232,30 @@ class FakeUckprint:
         router.get(url__regex=rf"^{b}/jobs/(?P<jid>[^/]+)$").mock(side_effect=self.get_job)
         router.patch(url__regex=rf"^{b}/jobs/(?P<jid>[^/]+)$").mock(side_effect=self.patch_job)
         router.get(f"{b}/cameras").mock(side_effect=self.cameras)
+        router.get(f"{b}/firmware").mock(side_effect=self.firmware)
+        router.get(url__regex=rf"^{b}/firmware/(?P<name>[^/]+)/(?P<file>[^/]+)$").mock(side_effect=self.firmware_file)
         router.get(url__regex=rf"^{b}/cameras/(?P<cid>[^/]+)/snapshot$").mock(side_effect=self.snapshot)
         router.get(url__regex=rf"^{b}/cameras/(?P<cid>[^/]+)/stream(\?.*)?$").mock(side_effect=self.stream)
 
     CAMERAS = [{"id": "ender5-cam", "name": "Ender 5", "printer": "ender5", "available": True, "width": 1280,
                 "height": 720, "max_fps": 15.0, "rotation": 0, "flip_h": False, "flip_v": False}]
     JPEG = b"\xff\xd8\xff\xe0fake-jpeg\xff\xd9"
+
+    FIRMWARE = [{"name": "ender5-skr-mini-e3-v3", "description": "Ender 5, BTT SKR Mini E3 v3",
+                 "klipper_version": "v0.13.0-1", "sha256": "ab12", "size_bytes": 7}]
+    FIRMWARE_BIN = b"\x00binary"
+
+    def firmware(self, request):
+        return httpx.Response(200, json={"firmware": [{**f, "download_url": "/api/v1/firmware/x/firmware.bin"}
+                                                      for f in self.FIRMWARE]})
+
+    def firmware_file(self, request, name, file):
+        if name != "ender5-skr-mini-e3-v3" or file not in ("firmware.bin", "firmware.config"):
+            return self.problem(404, "not_found", "no firmware")
+        if file == "firmware.config":
+            return httpx.Response(200, text="CONFIG_MACH_STM32=y\n")
+        return httpx.Response(200, content=self.FIRMWARE_BIN, headers={"x-sha256": "ab12",
+                              "content-disposition": 'attachment; filename="firmware.bin"'})
 
     def cameras(self, request):
         return httpx.Response(200, json={"cameras": self.CAMERAS})

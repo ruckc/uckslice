@@ -9,7 +9,7 @@ from fastapi.responses import FileResponse
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from pydantic import BaseModel
 
-from . import auth, calibration, camera, catalog, laser_api, notify, push
+from . import auth, calibration, camera, catalog, firmware, laser_api, notify, push
 from .auth import identity
 from .config import Settings
 from .db import DB
@@ -85,6 +85,7 @@ def create_app(settings: Settings | None = None, engine: EngineAdapter | None = 
     app.include_router(status_router)  # /api/printers/{id}/status  (#25)
     app.include_router(catalog.router)  # /api/models, /api/folders, /api/tags, /api/prints
     app.include_router(camera.router)  # /api/cameras/* (relayed from uckprint)
+    app.include_router(firmware.router)  # /api/firmware/* (relayed from uckprint)
     app.include_router(calibration.router)  # /api/benchmarks/*
     app.include_router(laser_api.router)  # /api/laser/*
 
