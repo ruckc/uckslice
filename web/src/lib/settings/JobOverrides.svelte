@@ -141,7 +141,7 @@
 			value={derivedId ?? ''}
 			onchange={(v) => (derivedId = v ? String(v) : null)}
 		/>
-		<a class="manage" href="/profiles/derived">Manage</a>
+		<a class="manage" href="/profiles/process">Manage</a>
 	</div>
 	<div class="row">
 		<Button variant="tonal" onclick={() => (open = true)} disabled={!combo}>Custom settings</Button>

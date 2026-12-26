@@ -91,23 +91,19 @@ export const profileApi = {
 			delete mockEdits[id];
 			return mockDoc(id);
 		}),
-	/** Compose + validate a combo, optionally overlaying an unsaved draft fragment. */
-	validate(c: Combo, draft?: { id: string; content: Record<string, unknown> }): Promise<Composed> {
+	/** Compose + validate a combo, overlaying unsaved fragment drafts (id -> content). */
+	validate(c: Combo, drafts: Record<string, Record<string, unknown>> = {}): Promise<Composed> {
 		const q = new URLSearchParams({
 			printer: c.printer,
 			nozzle: c.nozzle,
 			filament: c.filament,
 			brick: String(c.brick)
 		});
-		return http<Composed>(
-			`/profiles/validate-compose?${q}`,
-			json('POST', { drafts: draft ? { [draft.id]: draft.content } : {} }),
-			() => ({
-				ok: true,
-				errors: [],
-				warnings: ['mock data: backend unreachable'],
-				process: { ...(draft?.content ?? {}) }
-			})
-		);
+		return http<Composed>(`/profiles/validate-compose?${q}`, json('POST', { drafts }), () => ({
+			ok: true,
+			errors: [],
+			warnings: ['mock data: backend unreachable'],
+			process: {}
+		}));
 	}
 };

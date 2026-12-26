@@ -98,12 +98,17 @@ domain name), `UCKSLICE_SESSION_SECRET` and at least one OIDC provider (Google f
 
 ## Custom settings and derived profiles
 
-The slicer (a catalog model's page, `/models/<id>`) has a Cura-style **Custom settings** panel (search, Orca's category tree, Basic/Advanced/Expert visibility,
-modified markers with per-setting reset) generated from `profiles/settings_catalog.json`; the same panel is available in the
-profile fragment editor ("Settings panel"). Per-job overrides go to `POST /api/jobs` as the JSON field `overrides` and are
-validated against the catalog and `profiles/validate.py`. **Derived profiles** (`/profiles/derived`, `/api/derived-profiles`)
-save a named delta on top of a parent profile, e.g. "Tree support" or "Strong"; see `profiles/README.md` for the catalog
-generator, the API and the example templates in `profiles/derived_templates/`.
+Settings are organized as in OrcaSlicer, generated from `profiles/settings_catalog.json`: Orca's pages as tabs
+(Quality, Strength, Speed, Support, Others; Filament, Cooling; Basic information, Extruder, Machine G-code), its option
+groups as sections, search across all of them, Basic/Advanced/Expert visibility, and a reset per changed setting.
+The same panel is the slicer's **Custom settings** (a model's Slice tab; per-job overrides go to `POST /api/jobs` as the
+JSON field `overrides`, validated against the catalog and `profiles/validate.py`) and the **Profiles** page:
+`/profiles/printer`, `/profiles/filament`, `/profiles/process`. There you edit a preset's values as they apply; behind
+it uckslice keeps layered fragments (shared defaults < printer < nozzle; filament < the printer's filament), and
+**Applies to** says where a change is kept (a setting already set for something more specific stays there).
+**Saved profiles** (made with "Save as new profile" under Custom settings; `/api/derived-profiles`) keep a named delta on
+top of a parent, e.g. "Tree support" or "Strong", and are edited under Process; see `profiles/README.md` for the
+catalog generator, the API and the example templates in `profiles/derived_templates/`.
 
 ## Brick layers
 

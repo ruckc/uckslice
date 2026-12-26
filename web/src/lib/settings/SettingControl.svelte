@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { Badge, Button, Input, Select, Switch, Textarea } from '@ruckc/truss-ui';
+	import { Button, Input, Select, Switch, Textarea } from '@ruckc/truss-ui';
 	import {
 		boolValue,
 		checkText,
@@ -10,6 +10,8 @@
 		type Raw
 	} from './catalog';
 
+	/** One setting, laid out as in OrcaSlicer: the label on one line (its description on hover), the control with its
+	 * unit, and a reset button once it differs from the default. */
 	let {
 		entry,
 		value,
@@ -29,20 +31,22 @@
 	const text = $derived(toText(entry, value));
 	const error = $derived(checkText(entry, text));
 	const name = $derived(entry.label + (entry.unit ? ` (${entry.unit})` : ''));
-	const hint = $derived(
-		baseline === undefined ? '' : `Default: ${toText(entry, baseline) || '(empty)'}`
+	const defaultText = $derived(baseline === undefined ? '' : toText(entry, baseline) || '(empty)');
+	const help = $derived(
+		[entry.label, entry.tooltip, modified && defaultText ? `Default: ${defaultText}` : '']
+			.filter(Boolean)
+			.join('\n\n')
 	);
 	const options = $derived(entry.enum?.map((o) => ({ value: o.value, label: o.label })) ?? []);
 	const selected = $derived(options.some((o) => o.value === text) ? text : null);
+	const wide = $derived(entry.multiline);
 </script>
 
-<div class={['row', modified && 'modified']} data-key={entry.key} title={entry.tooltip}>
-	<div class="name">
-		<span class="label">{entry.label}</span>
-		{#if modified}<span class="dot" role="img" aria-label="modified"></span>{/if}
-		{#if entry.level !== 'basic'}<Badge>{entry.level}</Badge>{/if}
-		<code>{entry.key}</code>
-	</div>
+<div class={['row', { modified, wide }]} data-key={entry.key}>
+	<span class="label" title={help}>
+		{#if modified}<span class="dot" aria-hidden="true"></span>{/if}
+		{entry.label}
+	</span>
 	<div class="ctl">
 		{#if entry.type === 'bool'}
 			<Switch
@@ -62,13 +66,14 @@
 			<Textarea
 				aria-label={name}
 				mono
-				rows={3}
+				rows={4}
 				value={text}
 				oninput={(e) => onchange(fromText(entry, e.currentTarget.value, value))}
 			/>
 		{:else}
 			<Input
 				aria-label={name}
+				size="sm"
 				value={text}
 				placeholder={entry.default !== undefined ? String(entry.default) : undefined}
 				error={error ?? undefined}
@@ -78,84 +83,77 @@
 				oninput={(e) => onchange(fromText(entry, e.currentTarget.value, value))}
 			/>
 		{/if}
-		{#if entry.unit}<span class="unit">{entry.unit}</span>{/if}
-		<Button
-			variant="minimal"
-			size="sm"
-			aria-label={`Reset ${entry.label}`}
-			disabled={!modified}
-			disabledReason="Not modified"
-			onclick={onreset}
-		>
-			Reset
-		</Button>
+		<span class="unit">{entry.unit ?? ''}</span>
+		<span class="reset">
+			{#if modified}
+				<Button
+					variant="minimal"
+					size="sm"
+					aria-label={`Reset ${entry.label} to ${defaultText || 'its default'}`}
+					title={`Reset to ${defaultText || 'the default'}`}
+					onclick={onreset}
+				>
+					↺
+				</Button>
+			{/if}
+		</span>
 	</div>
-	{#if entry.tooltip}<p class="tip">{entry.tooltip}</p>{/if}
-	{#if modified && hint}<p class="def">{hint}</p>{/if}
 </div>
 
 <style>
 	.row {
 		display: grid;
-		grid-template-columns: minmax(10rem, 1fr) minmax(12rem, 1.2fr);
+		grid-template-columns: minmax(0, 17rem) minmax(0, 1fr);
 		column-gap: 1rem;
 		align-items: center;
-		padding: 0.45rem 0.6rem;
-		border-left: 3px solid transparent;
-		border-bottom: 1px solid color-mix(in srgb, currentColor 8%, transparent);
+		padding: 0.25rem 0.5rem;
+		min-height: 2.25rem;
 	}
-	.row.modified {
-		border-left-color: var(--tr-color-primary, #3b82f6);
-		background: color-mix(in srgb, var(--tr-color-primary, #3b82f6) 7%, transparent);
+	.row:hover {
+		background: color-mix(in srgb, currentColor 4%, transparent);
 	}
-	.name {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 0.4rem;
-		align-items: baseline;
+	.row.wide {
+		grid-template-columns: 1fr;
+		row-gap: 0.25rem;
 	}
 	.label {
+		display: flex;
+		align-items: center;
+		gap: 0.4rem;
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		cursor: help;
+	}
+	.modified .label {
+		color: var(--tr-primary, #1d5fd1);
 		font-weight: 500;
 	}
-	code {
-		font-size: 0.7rem;
-		opacity: 0.55;
-		overflow-wrap: anywhere;
-	}
 	.dot {
-		width: 0.5rem;
-		height: 0.5rem;
+		flex: none;
+		width: 0.45rem;
+		height: 0.45rem;
 		border-radius: 50%;
-		background: var(--tr-color-primary, #3b82f6);
-		align-self: center;
+		background: var(--tr-primary, #1d5fd1);
 	}
 	.ctl {
-		display: flex;
-		gap: 0.4rem;
+		display: grid;
+		grid-template-columns: minmax(0, 16rem) 3.5rem 2rem;
+		gap: 0.25rem;
 		align-items: center;
 	}
-	.ctl :global(.tr-field) {
-		flex: 1;
+	.wide .ctl {
+		grid-template-columns: minmax(0, 1fr) 0 2rem;
 	}
 	.unit {
 		font-size: 0.8rem;
 		opacity: 0.7;
 		white-space: nowrap;
 	}
-	.tip,
-	.def {
-		grid-column: 1 / -1;
-		margin: 0.2rem 0 0;
-		font-size: 0.78rem;
-		opacity: 0.65;
-	}
-	.def {
-		opacity: 0.8;
-	}
-	@container (max-width: 34rem) {
+	@container (max-width: 30rem) {
 		.row {
 			grid-template-columns: 1fr;
-			row-gap: 0.3rem;
+			row-gap: 0.2rem;
 		}
 	}
 </style>
