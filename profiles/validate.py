@@ -8,7 +8,7 @@ Checks
   * nozzle rule: layer_height, initial_layer_print_height, max_layer_height <= 80% of nozzle diameter
   * temperatures within the printer's limits (fragment `_limits`)
   * printer-specific safety rules (Ender 5: accel <= 500, retraction <= 1.5 mm, no linear advance,
-    G28 -> G29 -> M420 S1 in start gcode, probe-offset TODO present; bed within firmware size)
+    G28 in start gcode (Klipper; mesh once the CR Touch is on), probe TODO present; bed within firmware size)
   * brick overlay preconditions (Orca PR #8181)
 Exit status 1 on any error; warnings (untested nozzles, unverified printers) never fail the run.
 
@@ -33,7 +33,7 @@ ARRAY_MACHINE = re.compile(r"^(machine_max_.*|nozzle_diameter|nozzle_type|retrac
 STRING_ARRAY_EXCEPT = {"retract_when_changing_layer", "retract_before_wipe", "retract_restart_extra", "retract_length_toolchange"}
 
 RULES = {  # per-printer hard rules (from issue #4 firmware comment / issue #5)
-    "ender5": dict(bed=(230, 225), height=300, max_accel=500, max_retract=1.5, no_pa=True, gcode_order=["G28", "G29", "M420 S1"],
+    "ender5": dict(bed=(230, 225), height=300, max_accel=500, max_retract=1.5, no_pa=True, gcode_order=["G28"],
                    todo_marker="TODO(issue #4)"),
     "a350": dict(bed=(320, 350), height=330, max_accel=None, max_retract=2.0, no_pa=False, gcode_order=["G28"], todo_marker="TODO(issue #5)"),
 }
