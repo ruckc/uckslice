@@ -1,56 +1,79 @@
 <script lang="ts">
-	import { Button } from '@ruckc/truss-ui';
 	import { onMount } from 'svelte';
 
-	/** One uckprint camera, relayed by the api: a snapshot every few seconds, or uckprint's MJPEG stream when "Live" is
-	 * on (2 fps; the api caps it). Snapshots pause while the tab is hidden; the live view stops when switched off. */
+	/** One uckprint camera, relayed by the api: always moving. The MJPEG stream (2 fps; the api caps it) plays while
+	 * the tab is visible and stops while it is hidden. If the stream fails, a fresh snapshot every 3 s stands in and
+	 * the stream is retried every 15 s. */
 	let { id, label }: { id: string; label: string } = $props();
 
 	const SNAPSHOT_MS = 3000;
-	let live = $state(false);
+	const RETRY_MS = 15000;
+	let visible = $state(true);
+	let live = $state(true); // false while falling back to snapshots
 	let tick = $state(Date.now());
 	let failed = $state(false);
 	let frameTime = $state<string | null>(null);
+	let failedAt = 0;
 
 	const src = $derived(
-		live ? `/api/cameras/${id}/stream?fps=2&t=${tick}` : `/api/cameras/${id}/snapshot?t=${tick}`
+		!visible
+			? ''
+			: live
+				? `/api/cameras/${id}/stream?fps=2&t=${tick}`
+				: `/api/cameras/${id}/snapshot?t=${tick}`
 	);
 
 	onMount(() => {
+		const onVis = () => {
+			visible = document.visibilityState === 'visible';
+			if (visible) {
+				live = true;
+				tick = Date.now();
+			}
+		};
+		onVis();
+		document.addEventListener('visibilitychange', onVis);
 		const timer = setInterval(() => {
-			if (!live && document.visibilityState === 'visible') tick = Date.now();
+			if (!visible) return;
+			if (!live) {
+				// snapshots while the stream is down; try the stream again now and then
+				if (Date.now() - failedAt > RETRY_MS) live = true;
+				tick = Date.now();
+			} else if (failed) tick = Date.now();
 		}, SNAPSHOT_MS);
-		return () => clearInterval(timer);
+		return () => {
+			clearInterval(timer);
+			document.removeEventListener('visibilitychange', onVis);
+		};
 	});
-
-	function toggle() {
-		live = !live;
-		failed = false;
-		tick = Date.now();
-	}
 </script>
 
 <figure class="camera" data-testid={`camera-${id}`}>
 	{#if failed}
 		<p class="off">Camera unavailable. Retrying…</p>
 	{/if}
-	<img
-		{src}
-		alt={`${label} camera${live ? ' (live)' : ''}`}
-		class={{ hidden: failed }}
-		onload={() => {
-			failed = false;
-			frameTime = new Date().toLocaleTimeString();
-		}}
-		onerror={() => (failed = true)}
-	/>
+	{#if src}
+		<img
+			{src}
+			alt={`${label} camera`}
+			class={{ hidden: failed }}
+			onload={() => {
+				failed = false;
+				frameTime = new Date().toLocaleTimeString();
+			}}
+			onerror={() => {
+				if (live) {
+					live = false;
+					failedAt = Date.now();
+				} else failed = true;
+				tick = Date.now();
+			}}
+		/>
+	{/if}
 	<figcaption>
 		<span class="muted">
-			{live ? 'Live, 2 fps' : frameTime ? `Snapshot ${frameTime}` : 'Loading…'}
+			{live ? 'Live' : frameTime ? `Snapshot ${frameTime} (live view reconnecting)` : 'Loading…'}
 		</span>
-		<Button size="sm" variant={live ? 'filled' : 'tonal'} aria-pressed={live} onclick={toggle}>
-			{live ? 'Stop live' : 'Live'}
-		</Button>
 	</figcaption>
 </figure>
 

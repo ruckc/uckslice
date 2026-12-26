@@ -18,6 +18,8 @@ Without URL and token the printer cards say "not configured", readiness reads `n
 | Step | uckslice | uckprint call |
 |---|---|---|
 | Send (`POST /api/jobs/{id}/send`, `resend`, MCP `send_job_to_printer`) | background worker, `jobs.send_status`; only to the printer the job was sliced for (another printer: 422, slice again) | `POST /jobs` multipart (`job` JSON, `file`) with `hold: true`, `requirements {nozzle, filament}`, `source {system: uckslice, ref: <job id>, url}`, `Idempotency-Key: uckslice-job-<id>-<random per send>` (a restart retry reuses it) |
+| Print (web, `POST /api/jobs/{id}/print` with `confirm: true`) | the person confirmed bed clear, filament and nozzle: sets readiness `ready` with the job's filament and nozzle, then releases the uploaded job, or uploads it with `hold: false` (`jobs.send_start`) | `PUT /printers/{id}/readiness`, then `PATCH /jobs/{id}` `{"hold": false, "require_ready": true}` or `POST /jobs` with `hold: false` |
+| Pause, resume, cancel (printer page, `POST /api/printers/{id}/job-action`) | the printer's current job | `POST /jobs/{id}/actions` `{"action": ...}` (cancel with a reason) |
 | Start (MCP `start_print`, confirm-gated) | checks the job was sent to that printer | `PATCH /jobs/{uckprint id}` `{"hold": false, "require_ready": true}`; 409 `printer_not_ready` / `requirements_mismatch` becomes the tool error with the operator action to request |
 | Readiness (Printers page, `GET/PUT /api/printers/{id}/readiness`) | validates filament and nozzle ids; resolves open operator requests on `ready` | `GET/PUT /printers/{id}/readiness` |
 | Status (`GET /api/printers/{id}/status`, MCP `get_printer_status`) | maps to the card's shape | `GET /printers/{id}` (connection, state, heaters, current job, progress, queue) |
@@ -28,7 +30,8 @@ Every write carries `X-Uckprint-Actor` (the signed-in user's email, or the MCP c
 who released a job or declared a printer ready.
 
 uckprint enforces the start gate itself and also auto-starts a queued (not held) job when the printer is ready with the
-right filament and nozzle. uckslice therefore always sends with `hold: true`: nothing prints until someone releases it.
+right filament and nozzle. A plain send therefore uses `hold: true`: nothing prints until someone releases it. Only the
+web's Print, where the person has just confirmed the printer at the machine, uploads with `hold: false`.
 
 ## Testing
 
@@ -58,8 +61,9 @@ and the uckprint token never reaches the browser (`api/uckslice/camera.py`):
 | `GET /api/cameras/{id}/snapshot` | one JPEG (`Cache-Control: no-store`, `X-Frame-Time`); 503 when the camera has no frame |
 | `GET /api/cameras/{id}/stream?fps=N` | uckprint's MJPEG stream passed through unbuffered; `fps` is clamped to 0.2..2 (about 600 KB/s at 1280x720 and 2 fps) |
 
-Each printer card on the Printers page shows its cameras (`camera_ids` from the printer status) as a snapshot refreshed
-every 3 s while the tab is visible, with a **Live** toggle for the stream. uckprint starts pulling a camera only while
+Each printer card (Printers page and `/printers/<id>`) shows its cameras (`camera_ids` from the printer status) live: the
+stream plays while the tab is visible and stops while it is hidden; if it drops, a snapshot every 3 s stands in and the
+stream is retried every 15 s. uckprint starts pulling a camera only while
 someone watches, so the first frame after a quiet period takes about a second.
 
 ## Firmware

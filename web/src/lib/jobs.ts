@@ -68,6 +68,16 @@ export const jobsApi = {
 				body: JSON.stringify({ printer })
 			})
 		).json(),
+	/** Print on the job's printer: the person confirmed bed clear, filament and nozzle; marks the printer ready and
+	 * starts the job (uploading it first if needed). Answers with the printer's status page. */
+	print: async (id: number | string): Promise<ApiJob & { status_url: string }> =>
+		(
+			await req(`/jobs/${id}/print`, {
+				method: 'POST',
+				headers: { 'content-type': 'application/json' },
+				body: JSON.stringify({ confirm: true })
+			})
+		).json(),
 	printers: async (): Promise<{ id: string; name: string; bed?: Bed }[]> =>
 		(await req('/printers')).json(),
 	/** The job's model as a mesh for the 3D view (STEP/AMF converted to STL). */

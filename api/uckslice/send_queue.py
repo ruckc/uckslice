@@ -3,7 +3,8 @@ never blocks slicing (and vice versa). Status lives in jobs.send_status.
 
 A send creates a HELD uckprint job (`hold=true`): it is uploaded and queued but never starts by itself. Starting is
 start_print's job (or a human in uckprint), and uckprint refuses it unless the printer is ready with the right
-filament and nozzle. The Idempotency-Key includes jobs.send_key, a random value set per send: a retry after a restart
+filament and nozzle. A print (`start=True`, the web's Print button after the person confirmed the printer is ready)
+submits it not held, so uckprint starts it once the printer is idle, ready and matches. The Idempotency-Key includes jobs.send_key, a random value set per send: a retry after a restart
 reuses the uckprint job, a deliberate resend creates a new one, and job ids reused after a database reset can't collide
 with keys uckprint already holds (it keeps them permanently)."""
 import json
@@ -43,7 +44,7 @@ class SendQueue:
         self.q.put(None)
         self.thread.join(timeout=5)
 
-    def enqueue(self, jid: int, pid: str, actor: str | None = None) -> None:
+    def enqueue(self, jid: int, pid: str, actor: str | None = None, start: bool = False) -> None:
         """Validate, mark queued and hand to the worker. Raises SendError (404/409/422)."""
         j = self.db.one("SELECT * FROM jobs WHERE id=?", (jid,))
         if not j:
@@ -64,8 +65,8 @@ class SendQueue:
             raise SendError(409, "uckprint is not configured (UCKSLICE_UCKPRINT_URL / UCKSLICE_UCKPRINT_TOKEN)")
         n = self.db.execute(
             "UPDATE jobs SET send_status='queued', send_error=NULL, send_printer=?, send_actor=?, send_key=?, "
-            "uckprint_job_id=NULL WHERE id=? AND COALESCE(send_status,'') NOT IN ('queued','sending')",
-            (pid, actor, uuid.uuid4().hex[:16], jid))
+            "send_start=?, uckprint_job_id=NULL WHERE id=? AND COALESCE(send_status,'') NOT IN ('queued','sending')",
+            (pid, actor, uuid.uuid4().hex[:16], start, jid))
         if not n:
             raise SendError(409, "an upload for this job is already in progress")
         self.q.put(jid)
@@ -91,7 +92,7 @@ class SendQueue:
             req = {"tool": "laser", **({"laser_w": lz["laser_w"]} if lz.get("laser_w") else {})}
         else:
             req = {"nozzle": j["nozzle"], "filament": j["filament"]}
-        spec = {"printer": pid, "name": Path(j["model_name"]).stem, "hold": True, "requirements": req,
+        spec = {"printer": pid, "name": Path(j["model_name"]).stem, "hold": not j.get("send_start"), "requirements": req,
                 "source": {"system": "uckslice", "ref": str(j["id"])}}
         if self.public_url:
             spec["source"]["url"] = f"{self.public_url}/jobs/{j['id']}"
@@ -111,7 +112,7 @@ class SendQueue:
             return self._fail(jid, e.message)
         n = self.db.execute("UPDATE jobs SET send_status='sent', sent=TRUE, send_error=NULL, uckprint_job_id=?, "
                             "sent_at=now() WHERE id=?", (out.get("id"), jid))
-        if n and self.notifier:
+        if n and self.notifier and not j.get("send_start"):  # a print reports its start and end instead
             self.notifier.notify("upload_done", f"Queued on {self.printers[pid]['name']}",
                                  f"{j['model_name']} is held in uckprint's queue; it starts only when released.",
                                  f"/jobs/{jid}", f"upload-{jid}")

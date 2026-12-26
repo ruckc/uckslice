@@ -105,7 +105,10 @@
 		<p class="progress"><Spinner size={16} label="Uploading" /> Uploading to the printer…</p>
 	{/if}
 	<JobActions {job} {printers} view={false} {onchange} {ondeleted} />
-	<p class="muted">Sending queues the file on hold in uckprint; it never starts the print.</p>
+	<p class="muted">
+		Print asks you to confirm the bed is clear and the filament and nozzle are right, then starts it
+		and shows the printer.
+	</p>
 	<details>
 		<summary>Slicer log</summary>
 		<JobLog id={job.id} status={job.status} />

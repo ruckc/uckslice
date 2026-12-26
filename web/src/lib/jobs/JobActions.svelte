@@ -1,7 +1,10 @@
 <script lang="ts">
-	import { Button, ConfirmPopover, toasts } from '@ruckc/truss-ui';
+	import { goto } from '$app/navigation';
+	import { Button, ConfirmPopover, Dialog, MenuButton, toasts } from '@ruckc/truss-ui';
+	import type { MenuEntry } from '@ruckc/truss-ui';
 	import { isSending, jobsApi, type ApiJob } from '../jobs';
 
+	/** A job's actions: Print on its printer (the default), everything else in the ⋯ menu. */
 	let {
 		job,
 		printers,
@@ -13,26 +16,58 @@
 		printers: { id: string; name: string }[];
 		onchange?: () => void;
 		ondeleted?: () => void;
-		/** show the View link (lists of jobs; not on the job itself) */
+		/** offer View (lists of jobs; not on the job itself) */
 		view?: boolean;
 	} = $props();
 
 	let busy = $state(false);
+	let deleting = $state(false);
 
-	async function resend(pid: string, name: string) {
+	const ready = $derived(job.status === 'done');
+	const sending = $derived(isSending(job));
+	const laser = $derived((job as ApiJob & { tool?: string }).tool === 'laser');
+	const printerName = $derived(printers.find((p) => p.id === job.printer)?.name ?? job.printer);
+	const viewHref = $derived(
+		job.model_id ? `/models/${job.model_id}/jobs/${job.id}` : `/jobs/${job.id}`
+	);
+	const fileName = $derived(job.model_name.replace(/\.[^.]+$/, '') + '.gcode');
+
+	async function print() {
 		busy = true;
 		try {
-			await jobsApi.resend(job.id, pid);
-			toasts.success(`Upload to ${name} queued; it runs in the background`);
+			const r = await jobsApi.print(job.id);
+			toasts.success(`Printing on ${printerName}`);
 			onchange?.();
+			await goto(r.status_url);
 		} catch (e) {
-			toasts.danger(`Send to ${name} failed: ${e instanceof Error ? e.message : e}`);
+			toasts.danger(`Print on ${printerName} failed: ${e instanceof Error ? e.message : e}`);
 		} finally {
 			busy = false;
 		}
 	}
 
+	async function upload() {
+		busy = true;
+		try {
+			await jobsApi.resend(job.id, job.printer);
+			toasts.success(`Uploading to ${printerName}; it waits there until started`);
+			onchange?.();
+		} catch (e) {
+			toasts.danger(`Upload to ${printerName} failed: ${e instanceof Error ? e.message : e}`);
+		} finally {
+			busy = false;
+		}
+	}
+
+	function download() {
+		const a = document.createElement('a');
+		a.href = jobsApi.gcodeUrl(job.id);
+		a.download = fileName;
+		a.click();
+	}
+
 	async function remove() {
+		deleting = false;
 		try {
 			await jobsApi.remove(job.id);
 			toasts.success(`Job ${job.id} deleted`);
@@ -42,70 +77,85 @@
 		}
 	}
 
-	const ready = $derived(job.status === 'done');
-	const sending = $derived(isSending(job));
-	const printerName = $derived(printers.find((p) => p.id === job.printer)?.name ?? job.printer);
+	const items = $derived<MenuEntry[]>([
+		...(view ? [{ label: 'View', icon: 'eye' as const, href: viewHref }] : []),
+		{
+			label: 'Download G-code',
+			icon: 'download',
+			disabled: !ready,
+			tooltip: ready ? undefined : 'G-code is not ready',
+			onselect: download
+		},
+		...(laser
+			? []
+			: [
+					{
+						label: `Upload to ${printerName} without starting`,
+						icon: 'upload' as const,
+						disabled: !ready || busy || sending,
+						tooltip: sending ? 'Upload in progress' : ready ? undefined : 'G-code is not ready',
+						onselect: () => void upload()
+					}
+				]),
+		{ divider: true },
+		{
+			label: 'Delete…',
+			icon: 'trash',
+			danger: true,
+			disabled: job.status === 'slicing' || sending,
+			tooltip:
+				job.status === 'slicing' || sending
+					? 'Wait for slicing or the upload to finish'
+					: undefined,
+			onselect: () => (deleting = true)
+		}
+	]);
 </script>
 
 <div class="actions">
-	{#if view}
-		<Button
-			size="sm"
-			variant="minimal"
-			href={job.model_id ? `/models/${job.model_id}/jobs/${job.id}` : `/jobs/${job.id}`}
+	{#if !laser}
+		<!-- G-code is made for one printer: it prints only there (slice again for another) -->
+		<ConfirmPopover
+			message={`Bed clear, ${job.filament.toUpperCase()} loaded and the ${job.nozzle} mm nozzle fitted on ${printerName}?`}
+			confirmLabel="Print"
+			onconfirm={print}
 		>
-			View
-		</Button>
+			{#snippet trigger(props)}
+				<Button
+					size="sm"
+					intent="primary"
+					icon="print"
+					disabled={!ready || busy || sending}
+					disabledReason={sending ? 'Upload in progress' : 'G-code is not ready'}
+					{...props}
+				>
+					Print on {printerName}
+				</Button>
+			{/snippet}
+		</ConfirmPopover>
 	{/if}
-	{#if ready}
-		<Button
-			size="sm"
-			variant="minimal"
-			href={jobsApi.gcodeUrl(job.id)}
-			download={job.model_name.replace(/\.[^.]+$/, '') + '.gcode'}
-		>
-			Download
-		</Button>
-	{:else}
-		<Button size="sm" variant="minimal" disabled disabledReason="G-code is not ready">
-			Download
-		</Button>
-	{/if}
-	<!-- G-code is made for one printer: it goes only there (slice again for another) -->
-	<Button
+	<MenuButton
+		label={`More actions for job ${job.id}`}
+		icon="more"
+		iconOnly
+		variant="minimal"
 		size="sm"
-		variant="tonal"
-		disabled={!ready || busy || sending}
-		disabledReason={sending ? 'Upload in progress' : 'G-code is not ready'}
-		onclick={() => resend(job.printer, printerName)}
-	>
-		Send to {printerName}
-	</Button>
-	<ConfirmPopover
-		message={`Delete job ${job.id} and its files?`}
-		confirmLabel="Delete"
-		intent="danger"
-		onconfirm={remove}
-	>
-		{#snippet trigger(props)}
-			<Button
-				size="sm"
-				variant="minimal"
-				intent="danger"
-				disabled={job.status === 'slicing' || sending}
-				disabledReason="Wait for slicing or the upload to finish"
-				{...props}
-			>
-				Delete
-			</Button>
-		{/snippet}
-	</ConfirmPopover>
+		align="end"
+		{items}
+	/>
 </div>
+
+<Dialog bind:open={deleting} title={`Delete job ${job.id}?`} size="sm">
+	<p>The job, its G-code and its log are deleted.</p>
+	{#snippet footer()}
+		<Button variant="tonal" onclick={() => (deleting = false)}>Cancel</Button>
+		<Button intent="danger" icon="trash" onclick={remove}>Delete</Button>
+	{/snippet}
+</Dialog>
 
 <style>
 	.actions {
 		display: flex;
-		flex-wrap: wrap;
 		gap: 0.25rem;
 		align-items: center;
 	}

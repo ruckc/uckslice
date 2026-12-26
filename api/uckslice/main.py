@@ -9,7 +9,7 @@ from fastapi.responses import FileResponse
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from pydantic import BaseModel
 
-from . import auth, calibration, camera, catalog, firmware, laser_api, notify, push
+from . import auth, calibration, camera, catalog, firmware, laser_api, notify, push, readiness
 from .auth import identity
 from .config import Settings
 from .db import DB
@@ -20,7 +20,7 @@ from .jobs import JobQueue
 from .send_queue import SendError, SendQueue
 from .mcp import mount_mcp
 from .printer_status import router as status_router
-from .uckprint import Uckprint
+from .uckprint import Uckprint, UckprintError
 from .uckprint_events import UckprintWatcher
 from .profile_editor import EditorError, ProfileEditor
 from .profiles import ProfileStore
@@ -40,6 +40,15 @@ class DraftBody(BaseModel):
 
 class ResendRequest(BaseModel):
     printer: str | None = None  # the job's own printer (the only one it can go to); kept for older clients
+
+
+class PrintRequest(BaseModel):
+    # the person confirmed at the printer: bed clear, the job's filament loaded and its nozzle fitted
+    confirm: bool = False
+
+
+class PrinterAction(BaseModel):
+    action: str  # pause | resume | cancel (the printer's current job)
 
 
 def create_app(settings: Settings | None = None, engine: EngineAdapter | None = None,
@@ -224,10 +233,10 @@ def create_app(settings: Settings | None = None, engine: EngineAdapter | None = 
     def get_job(jid: int, request: Request):
         return job_view(request.app.state, jid)
 
-    def enqueue_send(st, request, jid, pid):
-        """Validate and queue the send (a HELD uckprint job, never started); the worker does the HTTP."""
+    def enqueue_send(st, request, jid, pid, start: bool = False):
+        """Validate and queue the send (a HELD uckprint job, or with start one uckprint starts); the worker uploads."""
         try:
-            st.sender.enqueue(jid, pid, identity.user_label(identity.request_user(request)))
+            st.sender.enqueue(jid, pid, identity.user_label(identity.request_user(request)), start=start)
         except SendError as e:
             raise HTTPException(e.status, e.message)
 
@@ -250,6 +259,55 @@ def create_app(settings: Settings | None = None, engine: EngineAdapter | None = 
         j = raw_job(st, jid)
         enqueue_send(st, request, jid, body.printer or j["printer"])
         return job_view(st, jid)
+
+    @app.post("/api/jobs/{jid}/print", status_code=202)
+    def print_job(jid: int, body: PrintRequest, request: Request):
+        """Print a sliced job on its printer: mark the printer ready with the job's filament and nozzle (the person
+        confirmed it), then start the uckprint job (already uploaded) or upload it not held so uckprint starts it."""
+        if not body.confirm:
+            raise HTTPException(422, "confirm that the bed is clear and the job's filament and nozzle are fitted")
+        st = request.app.state
+        j = raw_job(st, jid)
+        pid = j["printer"]
+        if j.get("tool") == "laser":
+            raise HTTPException(422, "laser jobs are started from uckprint after focusing")
+        if j["status"] != "done":
+            raise HTTPException(409, f"job is {j['status']}, not done")
+        actor = identity.user_label(identity.request_user(request))
+        try:
+            st.uckprint.set_readiness(pid, {"state": "ready", "filament": j["filament"], "nozzle": j["nozzle"]},
+                                      actor=actor)
+        except UckprintError as e:
+            raise HTTPException(e.status if 400 <= e.status < 500 else 502, e.message)
+        readiness.resolve_open(pid, st.db)
+        if j["send_status"] == "sent" and j["uckprint_job_id"] and (j["send_printer"] or pid) == pid:
+            try:
+                st.uckprint.patch_job(j["uckprint_job_id"], {"hold": False, "require_ready": True}, actor=actor)
+            except UckprintError as e:
+                if e.status != 404:
+                    raise HTTPException(e.status if 400 <= e.status < 500 else 502, e.message)
+                enqueue_send(st, request, jid, pid, start=True)  # uckprint lost it: upload again
+        else:
+            enqueue_send(st, request, jid, pid, start=True)
+        return {**job_view(st, jid), "status_url": f"/printers/{pid}"}
+
+    @app.post("/api/printers/{pid}/job-action")
+    def printer_job_action(pid: str, body: PrinterAction, request: Request):
+        """Pause, resume or cancel what the printer is printing now."""
+        st = request.app.state
+        if pid not in st.printers:
+            raise HTTPException(404, "unknown printer")
+        if body.action not in ("pause", "resume", "cancel"):
+            raise HTTPException(422, "action must be pause, resume or cancel")
+        try:
+            cur = (st.uckprint.printer(pid, timeout=5).get("current_job") or {}).get("id")
+            if not cur:
+                raise HTTPException(409, "nothing is printing")
+            payload = {"action": body.action, **({"reason": "cancelled in uckslice"} if body.action == "cancel" else {})}
+            st.uckprint.job_action(cur, payload, actor=identity.user_label(identity.request_user(request)))
+        except UckprintError as e:
+            raise HTTPException(e.status if 400 <= e.status < 500 else 502, e.message)
+        return {"printer": pid, "action": body.action}
 
     @app.get("/api/jobs/{jid}/gcode")
     def job_gcode(jid: int, request: Request):

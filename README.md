@@ -50,10 +50,11 @@ Static render: [docs/architecture.png](docs/architecture.png) (source: `docs/arc
 
 **Flow:** pick a printer, nozzle (0.2/0.4/0.6/0.8) and filament, place the model on the plate,
 optionally enable brick layers, and slice. The API composes the layered profile, runs the
-OrcaSlicer CLI, and stores the G-code. Review it in the layer preview, then send it. The API
-queues it in uckprint on hold. On the Printers page a person declares each printer reset (bed clear, filament and nozzle
-loaded); a print starts only when it is released (the MCP `start_print` tool, with confirmation, or uckprint itself) and
-uckprint finds the printer ready with the job's filament and nozzle. See [docs/uckprint.md](docs/uckprint.md).
+OrcaSlicer CLI, and stores the G-code. Review it in the layer preview, then press **Print on <printer>**: you confirm
+the bed is clear and the job's filament and nozzle are fitted, uckslice marks the printer ready, uploads the job to
+uckprint and starts it, and opens the printer's page (`/printers/<id>`: live camera, state, temperatures, progress,
+pause/resume/cancel). The job's ⋯ menu can also upload it without starting (held in uckprint). The MCP `start_print`
+tool releases a held job only after a person marked the printer ready. See [docs/uckprint.md](docs/uckprint.md).
 
 **Catalog:** every model you slice is kept on the **Models** page, organized in folders and tags, with each G-code
 version (exact settings, slicer build) and a log of its prints: uckprint reports each print and its outcome, and you mark it

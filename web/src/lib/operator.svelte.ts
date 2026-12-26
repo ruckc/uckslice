@@ -78,6 +78,13 @@ export const operatorApi = {
 	firmware: () => json<Firmware[]>('/api/firmware'),
 	filaments: async () => (await json<{ filaments: string[] }>('/api/profiles')).filaments,
 	status: (id: string) => json<PrinterStatus>(`/api/printers/${id}/status`),
+	/** pause, resume or cancel what the printer is printing now */
+	jobAction: (id: string, action: 'pause' | 'resume' | 'cancel') =>
+		json<{ action: string }>(`/api/printers/${id}/job-action`, {
+			method: 'POST',
+			headers: { 'content-type': 'application/json' },
+			body: JSON.stringify({ action })
+		}),
 	readiness: (id: string) => json<Readiness>(`/api/printers/${id}/readiness`),
 	setReadiness: (
 		id: string,

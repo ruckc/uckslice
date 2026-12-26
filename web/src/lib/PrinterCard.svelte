@@ -1,5 +1,14 @@
 <script lang="ts">
-	import { Badge, Button, Card, Checkbox, ProgressBar, Select, toasts } from '@ruckc/truss-ui';
+	import {
+		Badge,
+		Button,
+		Card,
+		Checkbox,
+		ConfirmPopover,
+		ProgressBar,
+		Select,
+		toasts
+	} from '@ruckc/truss-ui';
 	import { onMount } from 'svelte';
 	import CameraView from './CameraView.svelte';
 	import {
@@ -15,12 +24,15 @@
 		printer,
 		filaments,
 		requests,
-		onchange
+		onchange,
+		link = true
 	}: {
 		printer: PrinterInfo;
 		filaments: string[];
 		requests: OperatorRequest[];
 		onchange: () => void;
+		/** the name links to the printer's own page (not on that page) */
+		link?: boolean;
 	} = $props();
 
 	let status = $state<PrinterStatus | null>(null);
@@ -93,12 +105,35 @@
 	const fmtTemp = (t?: { actual: number | null; target: number | null }) =>
 		t ? `${t.actual?.toFixed(0) ?? '–'}°C${t.target ? ` → ${t.target.toFixed(0)}°C` : ''}` : '–';
 	const ready = $derived(readiness?.state === 'ready');
+	const printing = $derived(
+		!!status?.available && ['printing', 'pausing'].includes(status.state ?? '')
+	);
+	const paused = $derived(!!status?.available && status.state === 'paused');
+
+	async function act(action: 'pause' | 'resume' | 'cancel') {
+		busy = true;
+		try {
+			await operatorApi.jobAction(printer.id, action);
+			toasts.success(
+				action === 'pause' ? 'Pausing…' : action === 'resume' ? 'Resuming…' : 'Cancelling…'
+			);
+			await refresh();
+		} catch (e) {
+			toasts.danger(e instanceof Error ? e.message : String(e));
+		} finally {
+			busy = false;
+		}
+	}
 </script>
 
 <Card padding="md" data-testid={`printer-${printer.id}`}>
 	{#snippet header()}
 		<div class="head">
-			<strong>{printer.name}</strong>
+			{#if link}
+				<a class="name" href={`/printers/${printer.id}`}><strong>{printer.name}</strong></a>
+			{:else}
+				<strong>{printer.name}</strong>
+			{/if}
 			<Badge intent={ready ? 'success' : 'warning'} data-testid="readiness-badge">
 				{ready ? 'Ready' : 'Needs reset'}
 			</Badge>
@@ -131,7 +166,13 @@
 				<span class="k">State</span><span data-testid="state">{status.state}</span>
 				<span class="k">Bed</span><span>{fmtTemp(status.temperatures.bed)}</span>
 				<span class="k">Tool</span><span>{fmtTemp(status.temperatures.tool0)}</span>
-				<span class="k">File</span><span>{status.current_job.file ?? 'none'}</span>
+				<span class="k">File</span><span>
+					{#if status.current_job.uckslice_job_id}
+						<a href={`/jobs/${status.current_job.uckslice_job_id}`}>{status.current_job.file}</a>
+					{:else}
+						{status.current_job.file ?? 'none'}
+					{/if}
+				</span>
 				<span class="k">Time left</span><span>{fmtTime(status.progress.time_left_s)}</span>
 				<span class="k">Queue</span><span>
 					{status.queue.length ?? 0} job{status.queue.length === 1 ? '' : 's'}{status.queue
@@ -140,13 +181,56 @@
 						: ''}
 				</span>
 			</div>
-			{#if status.progress.percent != null}
-				<ProgressBar
-					value={Math.round(status.progress.percent)}
-					label="Job progress"
-					showValue
-					size="sm"
-				/>
+			{#if status.progress.percent != null || printing || paused}
+				<div class="job">
+					<span class="bar">
+						<ProgressBar
+							value={Math.round(status.progress.percent ?? 0)}
+							label="Job progress"
+							showValue
+							size="sm"
+						/>
+					</span>
+					{#if printing}
+						<Button
+							icon="pause"
+							aria-label="Pause print"
+							size="sm"
+							variant="tonal"
+							disabled={busy || status.state === 'pausing'}
+							onclick={() => act('pause')}
+						/>
+					{:else if paused}
+						<Button
+							icon="play"
+							aria-label="Resume print"
+							size="sm"
+							variant="tonal"
+							disabled={busy}
+							onclick={() => act('resume')}
+						/>
+					{/if}
+					{#if printing || paused}
+						<ConfirmPopover
+							message={`Cancel the print on ${printer.name}?`}
+							confirmLabel="Cancel print"
+							intent="danger"
+							onconfirm={() => act('cancel')}
+						>
+							{#snippet trigger(props)}
+								<Button
+									icon="stop"
+									aria-label="Cancel print"
+									size="sm"
+									variant="tonal"
+									intent="danger"
+									disabled={busy}
+									{...props}
+								/>
+							{/snippet}
+						</ConfirmPopover>
+					{/if}
+				</div>
 			{/if}
 		{/if}
 	</section>
@@ -211,6 +295,22 @@
 </Card>
 
 <style>
+	.job {
+		display: flex;
+		align-items: center;
+		gap: 0.5rem;
+		margin-top: 0.5rem;
+	}
+	.job .bar {
+		flex: 1;
+	}
+	a.name {
+		color: inherit;
+		text-decoration: none;
+	}
+	a.name:hover {
+		text-decoration: underline;
+	}
 	.head {
 		display: flex;
 		align-items: center;

@@ -295,7 +295,7 @@ def test_db_wrapper_and_migrations(settings):
     from uckslice.db import DB
     db = DB(settings.database_url)
     db.migrate()  # idempotent
-    assert [r["version"] for r in db.all("SELECT version FROM schema_migrations")] == ["0001_initial", "0002_send_status", "0003_uckprint", "0004_catalog", "0005_benchmarks", "0006_benchmark_models", "0007_job_placed", "0008_locked_folders", "0009_laser_jobs", "0010_oauth_only"]
+    assert [r["version"] for r in db.all("SELECT version FROM schema_migrations")] == ["0001_initial", "0002_send_status", "0003_uckprint", "0004_catalog", "0005_benchmarks", "0006_benchmark_models", "0007_job_placed", "0008_locked_folders", "0009_laser_jobs", "0010_oauth_only", "0011_send_start"]
     jid = db.insert("INSERT INTO jobs(printer,status) VALUES(?,'queued') RETURNING id", ("a",))
     row = db.one("SELECT * FROM jobs WHERE id=?", (jid,))
     assert row["sent"] is False and len(row["created_at"]) == 19 and row["finished_at"] is None
@@ -312,3 +312,52 @@ def test_placeholder_translation():
     assert translate("SELECT * FROM t WHERE a=? AND b='what?' AND c=?") == "SELECT * FROM t WHERE a=%s AND b='what?' AND c=%s"
     assert translate("SELECT 'it''s ?' , x LIKE '100%' || ? -- why?\n") == "SELECT 'it''s ?' , x LIKE '100%%' || %s -- why?\n"
     assert translate('SELECT "a?b", 50 % ?') == 'SELECT "a?b", 50 %% %s'
+
+
+# ---- Print: one button from the web (confirm -> ready -> upload not held / release) ------------------------------
+def test_print_needs_confirm(client, uckprint):
+    jid = make_job(client)
+    wait_done(client, jid)
+    assert client.post(f"/api/jobs/{jid}/print", json={}).status_code == 422
+    assert uckprint.readiness["ender5"]["state"] == "needs_reset" and not uckprint.uploads
+
+
+def test_print_marks_ready_and_uploads_not_held(client, uckprint):
+    jid = make_job(client)
+    wait_done(client, jid)
+    r = client.post(f"/api/jobs/{jid}/print", json={"confirm": True})
+    assert r.status_code == 202, r.text
+    assert r.json()["status_url"] == "/printers/ender5"
+    rd = uckprint.readiness["ender5"]
+    assert rd["state"] == "ready" and rd["filament"] == "pla" and rd["nozzle"] == "0.4"
+    j = wait_sent(client, jid)
+    assert j["send_status"] == "sent"
+    [job] = uckprint.jobs.values()
+    assert job["spec"]["hold"] is False and job["state"] == "queued"  # uckprint starts it once idle and ready
+
+
+def test_print_releases_an_uploaded_job(client, uckprint):
+    jid = make_job(client)
+    wait_done(client, jid)
+    client.post(f"/api/jobs/{jid}/send")
+    wait_sent(client, jid)
+    [job] = uckprint.jobs.values()
+    assert job["state"] == "held"
+    assert client.post(f"/api/jobs/{jid}/print", json={"confirm": True}).status_code == 202
+    assert job["state"] == "printing" and len(uckprint.jobs) == 1  # released, not uploaded twice
+
+
+def test_printer_job_actions(client, uckprint):
+    assert client.post("/api/printers/ender5/job-action", json={"action": "pause"}).status_code == 409
+    jid = make_job(client)
+    wait_done(client, jid)
+    client.post(f"/api/jobs/{jid}/send")
+    wait_sent(client, jid)
+    [uid] = uckprint.jobs
+    uckprint.current["ender5"] = uid
+    for a in ("pause", "resume", "cancel"):
+        assert client.post("/api/printers/ender5/job-action", json={"action": a}).status_code == 200
+    assert [x[1]["action"] for x in uckprint.actions] == ["pause", "resume", "cancel"]
+    assert uckprint.actions[-1][1]["reason"] == "cancelled in uckslice"
+    assert client.post("/api/printers/ender5/job-action", json={"action": "explode"}).status_code == 422
+    assert client.post("/api/printers/nope/job-action", json={"action": "pause"}).status_code == 404

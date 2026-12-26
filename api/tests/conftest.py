@@ -142,6 +142,8 @@ class FakeUckprint:
         self.printer_override = None  # httpx.Response or exception for GET /printers/{id}
         self.camera_down = False
         self.stream_requests: list[httpx.Request] = []
+        self.current = {}  # printer id -> uckprint job id printing now
+        self.actions: list[tuple[str, dict]] = []
 
     @staticmethod
     def problem(status, code, detail, blocked=None):
@@ -160,7 +162,7 @@ class FakeUckprint:
             "id": pid, "name": pid, "connection": "connected", "state": "idle", "error": None,
             "heaters": {"tool0": {"actual": 21.0, "target": 0.0}, "bed": {"actual": 20.0, "target": 0.0}},
             "readiness": self.readiness[pid], "queue": {"paused": False, "length": 0}, "current_job": None,
-            "camera_ids": []})
+            "camera_ids": [], **({"current_job": {"id": self.current[pid]}} if pid in self.current else {})})
 
     def get_readiness(self, request, pid):
         return httpx.Response(200, json=self.readiness[pid])
@@ -222,8 +224,15 @@ class FakeUckprint:
             r.update(state="needs_reset", reason=f"job {jid} started")
         return httpx.Response(200, json=j)
 
+    def job_action(self, request, jid):
+        if jid not in self.jobs:
+            return self.problem(404, "not_found", jid)
+        self.actions.append((jid, json.loads(request.content)))
+        return httpx.Response(200, json=self.jobs[jid])
+
     def install(self, router):
         b = UCKPRINT
+        router.post(url__regex=rf"^{b}/jobs/(?P<jid>[^/]+)/actions$").mock(side_effect=self.job_action)
         router.get(url__regex=rf"^{b}/printers/(?P<pid>[^/]+)$").mock(side_effect=self.printer)
         router.get(url__regex=rf"^{b}/printers/(?P<pid>[^/]+)/readiness$").mock(side_effect=self.get_readiness)
         router.put(url__regex=rf"^{b}/printers/(?P<pid>[^/]+)/readiness$").mock(side_effect=self.put_readiness)
