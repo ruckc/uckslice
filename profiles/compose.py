@@ -3,7 +3,7 @@
 
 Layer order (later wins):
   machine : base/machine < printers/<p>/machine < nozzles/<n>/machine
-  process : base/process < printers/<p>/process < nozzles/<n>/process [< overlays/brick_layers]
+  process : base/process < printers/<p>/process < nozzles/<n>/process [< overlays/brick_layers] < filaments/<f>._process
   filament: base/filament < filaments/<f> < printers/<p>/filaments/<f> (optional)
 
 Keys starting with "_" are repo-only metadata; they are stripped from output
@@ -49,6 +49,8 @@ def compose(printer, nozzle, filament, brick=False):
     layers = [load("base", "process.json"), load("printers", printer, "process.json"), load("nozzles", nozzle, "process.json")]
     if brick:
         layers.append(load("overlays", "brick_layers.json"))
+    # a filament may need process settings of its own (ASA/ABS: always a brim against warping); its `_process` wins
+    layers.append((load("filaments", f"{filament}.json") or {}).get("_process"))
     p, pm = merge(*layers)
     pn = f"{pname} {nozzle} nozzle{' brick' if brick else ''} process"
     p.update({"type": "process", "name": pn, "from": "user", "instantiation": "true", "inherits": "",
