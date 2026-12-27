@@ -90,6 +90,17 @@
 			toasts.danger(e instanceof Error ? e.message : String(e));
 		}
 	}
+	/** failed or cancelled attempts (and manual entries) can be removed from the log */
+	const deletable = (p: Print) =>
+		p.source === 'manual' || p.outcome === 'failed' || p.outcome === 'cancelled';
+	async function removePrint(p: Print) {
+		try {
+			await catalogApi.deletePrint(p.id);
+			await load();
+		} catch (e) {
+			toasts.danger(e instanceof Error ? e.message : String(e));
+		}
+	}
 	async function logPrint(e: SubmitEvent) {
 		e.preventDefault();
 		if (!m || !logPrinter || !logOutcome) return;
@@ -145,7 +156,7 @@
 	const sectionsOf = (jobId: number | null) =>
 		pickable(m.gcode_versions.find((v) => v.job_id === jobId)?.benchmark);
 	const hasPicks = $derived(m.prints.some((p) => sectionsOf(p.job_id).length > 0));
-	type PRow = Print & { key: string; when: string };
+	type PRow = Print & { key: string; when: string; remove?: never };
 	const prows = $derived<PRow[]>(
 		m.prints.map((p) => ({
 			...p,
@@ -160,7 +171,8 @@
 		{ key: 'outcome', header: 'Result', width: 200, flex: 1 },
 		{ key: 'verdict', header: 'Your verdict', width: 230 },
 		...(hasPicks ? [{ key: 'pick' as const, header: 'Best', width: 170 }] : []),
-		{ key: 'notes', header: 'Notes', width: 240, flex: 3 }
+		{ key: 'notes', header: 'Notes', width: 240, flex: 3 },
+		{ key: 'remove', header: '', width: 56 }
 	]);
 	const versionChoices = $derived([
 		{ value: 0, label: 'Unknown / not sliced here' },
@@ -393,6 +405,26 @@
 						placeholder="What happened?"
 						onconfirm={(v) => v !== (row.notes ?? '') && judge(row, { notes: v })}
 					/>
+				{:else if column.key === 'remove'}
+					{#if deletable(row)}
+						<ConfirmPopover
+							message="Remove this {row.outcome} print from the log?"
+							confirmLabel="Remove"
+							intent="danger"
+							onconfirm={() => removePrint(row)}
+						>
+							{#snippet trigger(props)}
+								<Button
+									size="sm"
+									variant="minimal"
+									intent="danger"
+									icon="trash"
+									aria-label="Remove this print from the log"
+									{...props}
+								/>
+							{/snippet}
+						</ConfirmPopover>
+					{/if}
 				{:else}
 					{text}
 				{/if}

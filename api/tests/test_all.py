@@ -391,3 +391,64 @@ def test_print_status_upload_failed(client, uckprint):
     wait_sent(client, jid)
     s = client.get(f"/api/jobs/{jid}/print-status").json()
     assert s["stage"] == "upload_failed" and "bad file" in s["message"]
+
+
+def test_print_again_after_a_failure_reprints(client, uckprint):
+    jid = make_job(client)
+    wait_done(client, jid)
+    client.post(f"/api/jobs/{jid}/send")
+    wait_sent(client, jid)
+    [first] = uckprint.jobs
+    assert client.post(f"/api/jobs/{jid}/print", json={"confirm": True}).status_code == 202
+    uckprint.jobs[first].update(state="failed", error="the printer reset during the print")
+    uckprint.readiness["ender5"].update(state="needs_reset")
+    assert client.post(f"/api/jobs/{jid}/print", json={"confirm": True}).status_code == 202
+    assert uckprint.reprints == [(first, {"hold": False, "require_ready": True})] and len(uckprint.uploads) == 1
+    new = client.get(f"/api/jobs/{jid}").json()["uckprint_job_id"]
+    assert new != first and uckprint.jobs[new]["state"] == "printing"
+    assert client.get(f"/api/jobs/{jid}/print-status").json()["stage"] == "printing"
+    r = client.post(f"/api/jobs/{jid}/print", json={"confirm": True})  # still printing
+    assert r.status_code == 409 and "already printing" in r.json()["detail"]
+
+
+def test_print_refusal_in_words(client, uckprint):
+    jid = make_job(client)
+    wait_done(client, jid)
+    client.post(f"/api/jobs/{jid}/send")
+    wait_sent(client, jid)
+    uckprint.fail_patch = uckprint.problem(409, "printer_not_ready", "x", "printer_offline")
+    r = client.post(f"/api/jobs/{jid}/print", json={"confirm": True})
+    assert r.status_code == 409 and r.json()["detail"].endswith("won't start it: the printer is offline")
+
+
+def test_failed_print_without_error_uses_history(client, uckprint):
+    jid = make_job(client)
+    wait_done(client, jid)
+    client.post(f"/api/jobs/{jid}/send")
+    wait_sent(client, jid)
+    [job] = uckprint.jobs.values()
+    job.update(state="failed", error=None, history=[{"to": "printing", "reason": None},
+                                                    {"to": "failed", "reason": "klipper backend disappeared"}])
+    assert "klipper backend disappeared" in client.get(f"/api/jobs/{jid}/print-status").json()["message"]
+
+
+def test_delete_job_with_only_failed_prints(client, uckprint):
+    jid = make_job(client)
+    wait_done(client, jid)
+    db = client.app.state.db
+    mid = client.get(f"/api/jobs/{jid}").json().get("model_id")
+    db.execute("INSERT INTO prints(model_id, job_id, printer, outcome, source) VALUES(?,?,?,?,?)",
+               (mid, jid, "ender5", "failed", "uckprint"))
+    pid = db.one("SELECT id FROM prints WHERE job_id=?", (jid,))["id"]
+    assert client.delete(f"/api/prints/{pid}").status_code == 204  # a failed attempt can go on its own
+    for outcome in ("failed", "cancelled"):
+        db.execute("INSERT INTO prints(model_id, job_id, printer, outcome, source) VALUES(?,?,?,?,?)",
+                   (mid, jid, "ender5", outcome, "uckprint"))
+    db.execute("INSERT INTO prints(model_id, job_id, printer, outcome, source) VALUES(?,?,?,?,?)",
+               (mid, jid, "ender5", "completed", "uckprint"))
+    assert client.delete(f"/api/jobs/{jid}").status_code == 409  # it printed once: history
+    done = db.one("SELECT id FROM prints WHERE job_id=? AND outcome='completed'", (jid,))["id"]
+    assert client.delete(f"/api/prints/{done}").status_code == 409
+    db.execute("DELETE FROM prints WHERE id=?", (done,))
+    assert client.delete(f"/api/jobs/{jid}").status_code == 204
+    assert db.one("SELECT count(*) AS n FROM prints WHERE job_id=?", (jid,))["n"] == 0

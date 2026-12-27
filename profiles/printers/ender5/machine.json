@@ -3,6 +3,7 @@
   "_status": "unverified",
   "_limits": {
     "nozzle_max_c": 275,
+    "_nozzle_max_note": "= extruder max_temp in uckprint printer.cfg (raised from 260 on 2026-12-27)",
     "bed_max_c": 125,
     "enclosure": "none/partial (see README)"
   },

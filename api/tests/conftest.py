@@ -143,6 +143,8 @@ class FakeUckprint:
         self.camera_down = False
         self.stream_requests: list[httpx.Request] = []
         self.current = {}  # printer id -> uckprint job id printing now
+        self.reprints: list = []
+        self.fail_patch = None  # a response PATCH /jobs/{id} returns instead
         self.actions: list[tuple[str, dict]] = []
 
     @staticmethod
@@ -208,7 +210,11 @@ class FakeUckprint:
         j = self.jobs.get(jid)
         if not j:
             return self.problem(404, "not_found", jid)
+        if self.fail_patch is not None:
+            return self.fail_patch
         b = json.loads(request.content)
+        if j["state"] not in ("held", "queued"):
+            return self.problem(409, "conflict", f"the job is {j['state']}; only held or queued jobs can change")
         if b.get("hold") is False:
             r, req = self.readiness[j["printer"]], j["requirements"]
             if b.get("require_ready"):
@@ -224,6 +230,22 @@ class FakeUckprint:
             r.update(state="needs_reset", reason=f"job {jid} started")
         return httpx.Response(200, json=j)
 
+    def reprint(self, request, jid):
+        src = self.jobs.get(jid)
+        if not src:
+            return self.problem(404, "not_found", jid)
+        b = json.loads(request.content or b"{}")
+        r, req = self.readiness[src["printer"]], src["requirements"]
+        if b.get("require_ready") and r["state"] != "ready":
+            return self.problem(409, "printer_not_ready", f"{src['printer']} is needs_reset", "needs_reset")
+        nid = f"j_{len(self.jobs) + 1}"
+        self.jobs[nid] = {**src, "id": nid, "state": "held" if b.get("hold") else "printing", "error": None,
+                          "reprint_of": jid}
+        self.reprints.append((jid, b))
+        if not b.get("hold"):
+            r.update(state="needs_reset", reason=f"job {nid} started")
+        return httpx.Response(201, json=self.jobs[nid])
+
     def job_action(self, request, jid):
         if jid not in self.jobs:
             return self.problem(404, "not_found", jid)
@@ -233,6 +255,7 @@ class FakeUckprint:
     def install(self, router):
         b = UCKPRINT
         router.post(url__regex=rf"^{b}/jobs/(?P<jid>[^/]+)/actions$").mock(side_effect=self.job_action)
+        router.post(url__regex=rf"^{b}/jobs/(?P<jid>[^/]+)/reprint$").mock(side_effect=self.reprint)
         router.get(url__regex=rf"^{b}/printers/(?P<pid>[^/]+)$").mock(side_effect=self.printer)
         router.get(url__regex=rf"^{b}/printers/(?P<pid>[^/]+)/readiness$").mock(side_effect=self.get_readiness)
         router.put(url__regex=rf"^{b}/printers/(?P<pid>[^/]+)/readiness$").mock(side_effect=self.put_readiness)

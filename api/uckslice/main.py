@@ -314,15 +314,37 @@ def create_app(settings: Settings | None = None, engine: EngineAdapter | None = 
         except UckprintError as e:
             raise HTTPException(e.status if 400 <= e.status < 500 else 502, e.message)
         readiness.resolve_open(pid, st.db)
+        name = st.printers.get(pid, {}).get("name", pid)
+
+        def refused(e: UckprintError):
+            why = BLOCKED.get(e.blocked_reason or "")
+            msg = (f"{name} won't start it: " + why.format(filament=j["filament"].upper(), nozzle=j["nozzle"])
+                   if why else e.message)
+            return HTTPException(e.status if 400 <= e.status < 500 else 502, msg)
+
+        uj = None
         if j["send_status"] == "sent" and j["uckprint_job_id"] and (j["send_printer"] or pid) == pid:
             try:
-                st.uckprint.patch_job(j["uckprint_job_id"], {"hold": False, "require_ready": True}, actor=actor)
+                uj = st.uckprint.job(j["uckprint_job_id"])
             except UckprintError as e:
                 if e.status != 404:
-                    raise HTTPException(e.status if 400 <= e.status < 500 else 502, e.message)
-                enqueue_send(st, request, jid, pid, start=True)  # uckprint lost it: upload again
-        else:
+                    raise refused(e)  # 404: uckprint lost it, upload again below
+        if uj is None:
             enqueue_send(st, request, jid, pid, start=True)
+        elif uj.get("state") in ("held", "queued"):
+            try:
+                st.uckprint.patch_job(uj["id"], {"hold": False, "require_ready": True}, actor=actor)
+            except UckprintError as e:
+                raise refused(e)
+        elif uj.get("state") in ("completed", "failed", "cancelled"):
+            # that upload already printed (or failed): a new uckprint job from the stored file, no re-upload
+            try:
+                new = st.uckprint.reprint(uj["id"], {"hold": False, "require_ready": True}, actor=actor)
+            except UckprintError as e:
+                raise refused(e)
+            st.db.execute("UPDATE jobs SET uckprint_job_id=? WHERE id=?", (new["id"], jid))
+        else:
+            raise HTTPException(409, f"already {uj.get('state')} on {name}")
         return {**job_view(st, jid), "status_url": f"/printers/{pid}"}
 
     @app.get("/api/jobs/{jid}/print-status")
@@ -349,6 +371,9 @@ def create_app(settings: Settings | None = None, engine: EngineAdapter | None = 
             return {**base, "stage": "unknown", "message": f"Can't reach uckprint: {e.message}"}
         state = u.get("state") or "unknown"
         prog = u.get("progress") or {}
+        if state == "failed" and not u.get("error"):
+            last = next((h for h in reversed(u.get("history") or []) if isinstance(h, dict) and h.get("reason")), None)
+            u["error"] = last and last["reason"]
         return {**base, "stage": state, "uckprint_job_id": u.get("id"),
                 "message": print_message(state, u.get("error") if state == "failed" else " · ".join(
                     x for x in (u.get("end_reason"), f"by {u['ended_by']}" if isinstance(u.get("ended_by"), str)
@@ -419,8 +444,10 @@ def create_app(settings: Settings | None = None, engine: EngineAdapter | None = 
             raise HTTPException(409, "job is slicing; wait for it to finish")
         if j["send_status"] in ("queued", "sending"):
             raise HTTPException(409, "job is being uploaded; wait for it to finish")
-        if st.db.one("SELECT id FROM prints WHERE job_id=? LIMIT 1", (jid,)):
-            raise HTTPException(409, "this G-code version has logged prints; it stays as part of the model's history")
+        if st.db.one("SELECT id FROM prints WHERE job_id=? AND (outcome IN ('printing','completed') "
+                     "OR verdict='success') LIMIT 1", (jid,)):
+            raise HTTPException(409, "this G-code version has printed; it stays as part of the model's history")
+        st.db.execute("DELETE FROM prints WHERE job_id=?", (jid,))  # only failed or cancelled attempts are left
         st.db.execute("DELETE FROM jobs WHERE id=?", (jid,))  # a queued job is skipped by the worker
         shutil.rmtree(st.s.data_dir / "jobs" / str(jid), ignore_errors=True)
 

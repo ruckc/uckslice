@@ -148,6 +148,10 @@ class Uckprint:
     def patch_job(self, job_id: str, body: dict, actor: str | None = None) -> dict:
         return self._json("PATCH", f"/jobs/{job_id}", json=body, actor=actor)
 
+    def reprint(self, job_id: str, body: dict, actor: str | None = None) -> dict:
+        """A new job from an ended one's stored file (no re-upload)."""
+        return self._json("POST", f"/jobs/{job_id}/reprint", json=body, actor=actor)
+
     def job_action(self, job_id: str, body: dict, actor: str | None = None) -> dict:
         return self._json("POST", f"/jobs/{job_id}/actions", json=body, actor=actor)
 

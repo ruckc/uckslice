@@ -39,6 +39,8 @@ RULES = {  # per-printer hard rules (from issue #4 firmware comment / issue #5)
 }
 
 errors, warnings = [], []
+NOZZLE_MARGIN_C = 15  # print targets stay this far under the firmware max_temp (_limits.nozzle_max_c)
+
 def err(m): errors.append(m)
 def warn(m): warnings.append(m)
 
@@ -108,9 +110,13 @@ def check_combo(printer, nozzle, fil, brick):
     # printer limits
     lim = meta["machine"].get("_limits", {})
     bed_max, noz_max = lim.get("bed_max_c"), lim.get("nozzle_max_c")
-    for k in ("nozzle_temperature", "nozzle_temperature_initial_layer", "nozzle_temperature_range_high"):
-        if noz_max and fnum(f[k][0]) > noz_max:
-            err(f"{tag}: {k} {f[k][0]} > hotend max {noz_max}")
+    # nozzle_max_c is the firmware max_temp: a target at the limit shuts Klipper down on the first overshoot
+    # ("ADC out of range", Ender 5 job 9 at 260/260), so print targets keep NOZZLE_MARGIN_C below it
+    for k in ("nozzle_temperature", "nozzle_temperature_initial_layer"):
+        if noz_max and fnum(f[k][0]) > noz_max - NOZZLE_MARGIN_C:
+            err(f"{tag}: {k} {f[k][0]} > hotend max {noz_max} - {NOZZLE_MARGIN_C} margin")
+    if noz_max and fnum(f["nozzle_temperature_range_high"][0]) > noz_max:
+        err(f"{tag}: nozzle_temperature_range_high {f["nozzle_temperature_range_high"][0]} > hotend max {noz_max}")
     for k in f:
         if k.endswith("_plate_temp") or k.endswith("_plate_temp_initial_layer"):
             if bed_max and fnum(f[k][0]) > bed_max:
