@@ -90,10 +90,6 @@
 			toasts.danger(e instanceof Error ? e.message : String(e));
 		}
 	}
-	/** failed or cancelled attempts (and manual entries) can be removed from the log */
-	const deletable = (p: Print) =>
-		p.source === 'manual' ||
-		((p.outcome === 'failed' || p.outcome === 'cancelled') && p.verdict !== 'success');
 	async function removePrint(p: Print) {
 		try {
 			await catalogApi.deletePrint(p.id);
@@ -407,25 +403,23 @@
 						onconfirm={(v) => v !== (row.notes ?? '') && judge(row, { notes: v })}
 					/>
 				{:else if column.key === 'remove'}
-					{#if deletable(row)}
-						<ConfirmPopover
-							message="Remove this {row.outcome} print from the log?"
-							confirmLabel="Remove"
-							intent="danger"
-							onconfirm={() => removePrint(row)}
-						>
-							{#snippet trigger(props)}
-								<Button
-									size="sm"
-									variant="minimal"
-									intent="danger"
-									icon="trash"
-									aria-label="Remove this print from the log"
-									{...props}
-								/>
-							{/snippet}
-						</ConfirmPopover>
-					{/if}
+					<ConfirmPopover
+						message="Remove this print from the log?"
+						confirmLabel="Remove"
+						intent="danger"
+						onconfirm={() => removePrint(row)}
+					>
+						{#snippet trigger(props)}
+							<Button
+								size="sm"
+								variant="minimal"
+								intent="danger"
+								icon="trash"
+								aria-label="Remove this print from the log"
+								{...props}
+							/>
+						{/snippet}
+					</ConfirmPopover>
 				{:else}
 					{text}
 				{/if}

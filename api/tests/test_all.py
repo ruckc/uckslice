@@ -432,23 +432,13 @@ def test_failed_print_without_error_uses_history(client, uckprint):
     assert "klipper backend disappeared" in client.get(f"/api/jobs/{jid}/print-status").json()["message"]
 
 
-def test_delete_job_with_only_failed_prints(client, uckprint):
+def test_delete_job_with_prints(client, uckprint):
     jid = make_job(client)
     wait_done(client, jid)
     db = client.app.state.db
     mid = client.get(f"/api/jobs/{jid}").json().get("model_id")
-    db.execute("INSERT INTO prints(model_id, job_id, printer, outcome, source) VALUES(?,?,?,?,?)",
-               (mid, jid, "ender5", "failed", "uckprint"))
-    pid = db.one("SELECT id FROM prints WHERE job_id=?", (jid,))["id"]
-    assert client.delete(f"/api/prints/{pid}").status_code == 204  # a failed attempt can go on its own
-    for outcome in ("failed", "cancelled"):
+    for outcome in ("failed", "completed"):
         db.execute("INSERT INTO prints(model_id, job_id, printer, outcome, source) VALUES(?,?,?,?,?)",
                    (mid, jid, "ender5", outcome, "uckprint"))
-    db.execute("INSERT INTO prints(model_id, job_id, printer, outcome, source) VALUES(?,?,?,?,?)",
-               (mid, jid, "ender5", "completed", "uckprint"))
-    assert client.delete(f"/api/jobs/{jid}").status_code == 409  # it printed once: history
-    done = db.one("SELECT id FROM prints WHERE job_id=? AND outcome='completed'", (jid,))["id"]
-    assert client.delete(f"/api/prints/{done}").status_code == 409
-    db.execute("DELETE FROM prints WHERE id=?", (done,))
     assert client.delete(f"/api/jobs/{jid}").status_code == 204
     assert db.one("SELECT count(*) AS n FROM prints WHERE job_id=?", (jid,))["n"] == 0

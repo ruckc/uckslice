@@ -444,10 +444,7 @@ def create_app(settings: Settings | None = None, engine: EngineAdapter | None = 
             raise HTTPException(409, "job is slicing; wait for it to finish")
         if j["send_status"] in ("queued", "sending"):
             raise HTTPException(409, "job is being uploaded; wait for it to finish")
-        if st.db.one("SELECT id FROM prints WHERE job_id=? AND (outcome IN ('printing','completed') "
-                     "OR verdict='success') LIMIT 1", (jid,)):
-            raise HTTPException(409, "this G-code version has printed; it stays as part of the model's history")
-        st.db.execute("DELETE FROM prints WHERE job_id=?", (jid,))  # only failed or cancelled attempts are left
+        st.db.execute("DELETE FROM prints WHERE job_id=?", (jid,))  # its print records go with it
         st.db.execute("DELETE FROM jobs WHERE id=?", (jid,))  # a queued job is skipped by the worker
         shutil.rmtree(st.s.data_dir / "jobs" / str(jid), ignore_errors=True)
 

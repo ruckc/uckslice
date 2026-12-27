@@ -164,9 +164,8 @@ def test_prints_logged_from_uckprint_events_and_judged(client, uckprint):
     w.handle("job.state", {"job_id": "x", "printer": "ender5", "from": "starting", "to": "printing",
                            "source_ref": "other:1"})
     assert len(client.get(f"/api/models/{j['model_id']}").json()["prints"]) == 1
-    # a version with print history is kept
-    assert client.delete(f"/api/jobs/{j['id']}").status_code == 409
-    assert client.delete(f"/api/prints/{p['id']}").status_code == 409  # failed, but judged a success: history
+    assert client.delete(f"/api/prints/{p['id']}").status_code == 204
+    assert client.delete(f"/api/jobs/{j['id']}").status_code == 204
 
 
 def test_manual_print_log(client, uckprint):
