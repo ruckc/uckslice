@@ -26,7 +26,7 @@ Users are stored in `users` keyed by `(provider, sub)` with email, name, picture
 
 ## auth.ruck.io (the ruck.io identity provider)
 
-The login of choice (`UCKSLICE_OIDC_PROVIDERS=ruckio,google`; Google stays as a fallback until the switch is done).
+The only login in the deployment (`UCKSLICE_OIDC_PROVIDERS=ruckio`; Google sign-in was removed on 2026-12-27, the code still supports it).
 The client is declared, not created by hand: `deploy/k8s/base/oidcclient.yaml` is an `OidcClient` (auth-operator,
 ruckc/auth) with `accessPolicy: admins_only`, redirect `https://slice.ruck.io/auth/ruckio/callback`, and its client
 ID derived as `rio_` + base32(SHA-256("env-uckslice/uckslice"))[:26] (`UCKSLICE_OIDC_RUCKIO_CLIENT_ID`). There is no
@@ -36,7 +36,7 @@ token, audience `https://auth.ruck.io`, 1 h, at `/var/run/secrets/auth.ruck.io/t
 `urn:ietf:params:oauth:client-assertion-type:jwt-bearer`, re-read on every login because the kubelet rotates it.
 Callbacks check the RFC 9207 `iss` parameter (required when the IdP advertises it) besides state, PKCE and nonce.
 uckslice also enforces its own allow rule after login: the verified email (`UCKSLICE_OIDC_RUCKIO_ALLOWED_EMAILS`,
-from the same Secret key as Google's) or `UCKSLICE_OIDC_<ID>_ALLOWED_SUBS` (opaque subject ids).
+from the Secret key `UCKSLICE_OIDC_GOOGLE_ALLOWED_EMAILS`, named after the former Google login; Google's) or `UCKSLICE_OIDC_<ID>_ALLOWED_SUBS` (opaque subject ids).
 
 ## Google (first provider)
 

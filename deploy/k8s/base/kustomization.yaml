@@ -16,7 +16,7 @@ configMapGenerator:
   - name: uckslice-config
     literals:
       - UCKSLICE_PUBLIC_URL=https://slice.ruck.io
-      - UCKSLICE_OIDC_PROVIDERS=ruckio,google   # ruck.io first; Google stays as a fallback for now
+      - UCKSLICE_OIDC_PROVIDERS=ruckio   # auth.ruck.io only (Google sign-in removed 2026-12-27)
       - UCKSLICE_OIDC_RUCKIO_ISSUER=https://auth.ruck.io
       - UCKSLICE_OIDC_RUCKIO_CLIENT_ID=rio_4uqrpwsbbkmkoa2545igisvugs   # derived: rio_ + base32(sha256("env-uckslice/uckslice"))[:26]
       - UCKSLICE_OIDC_RUCKIO_CLIENT_ASSERTION_FILE=/var/run/secrets/auth.ruck.io/token
