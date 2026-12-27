@@ -36,6 +36,7 @@ class UckprintWatcher:
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._run, daemon=True)
         self._console: dict[str, collections.deque] = {}  # printer -> (epoch, line), the last 200
+        self.renderer = None  # timelapse.Renderer, set by the app
 
     def console_since(self, pid: str, since: float) -> list[dict]:
         return [{"at": t, "line": ln} for t, ln in list(self._console.get(pid, ())) if t > since]
@@ -134,6 +135,14 @@ class UckprintWatcher:
         catalog.record_uckprint_state(self.db, data.get("job_id"), data.get("printer"), ref, to, data.get("at"),
                                       end_reason)
 
+    def _timelapse(self, ujid: str) -> None:
+        """Render the print's timelapse if uckprint recorded frames (failed and cancelled prints too)."""
+        try:
+            if ((self.up.job(ujid).get("timelapse") or {}).get("frames") or 0) > 0:
+                self.renderer.start(ujid)
+        except Exception:
+            log.exception("timelapse for %s", ujid)
+
     def handle(self, ev: str, data: dict) -> None:
         if ev == "printer.console":
             line = data.get("line")
@@ -146,6 +155,8 @@ class UckprintWatcher:
             self._log_print(data)
         except Exception:
             log.exception("could not log print %s", data.get("job_id"))
+        if data.get("to") in ENDED and self.renderer and data.get("job_id"):
+            threading.Thread(target=self._timelapse, args=(data["job_id"],), daemon=True).start()
         pid, frm, to = data.get("printer"), data.get("from"), data.get("to")
         p = self.printers.get(pid, {})
         pname = p.get("name", pid)

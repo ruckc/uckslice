@@ -11,9 +11,11 @@ import json
 import logging
 import queue
 import threading
+import tempfile
 import uuid
 from pathlib import Path
 
+from . import timelapse
 from .uckprint import Uckprint, UckprintError
 
 log = logging.getLogger("uckslice.send")
@@ -44,7 +46,8 @@ class SendQueue:
         self.q.put(None)
         self.thread.join(timeout=5)
 
-    def enqueue(self, jid: int, pid: str, actor: str | None = None, start: bool = False) -> None:
+    def enqueue(self, jid: int, pid: str, actor: str | None = None, start: bool = False,
+                timelapse: bool = False) -> None:
         """Validate, mark queued and hand to the worker. Raises SendError (404/409/422)."""
         j = self.db.one("SELECT * FROM jobs WHERE id=?", (jid,))
         if not j:
@@ -65,8 +68,9 @@ class SendQueue:
             raise SendError(409, "uckprint is not configured (UCKSLICE_UCKPRINT_URL / UCKSLICE_UCKPRINT_TOKEN)")
         n = self.db.execute(
             "UPDATE jobs SET send_status='queued', send_error=NULL, send_printer=?, send_actor=?, send_key=?, "
-            "send_start=?, uckprint_job_id=NULL WHERE id=? AND COALESCE(send_status,'') NOT IN ('queued','sending')",
-            (pid, actor, uuid.uuid4().hex[:16], start, jid))
+            "send_start=?, send_timelapse=?, uckprint_job_id=NULL WHERE id=? "
+            "AND COALESCE(send_status,'') NOT IN ('queued','sending')",
+            (pid, actor, uuid.uuid4().hex[:16], start, timelapse, jid))
         if not n:
             raise SendError(409, "an upload for this job is already in progress")
         self.q.put(jid)
@@ -104,10 +108,17 @@ class SendQueue:
             return  # deleted meanwhile
         pid = j["send_printer"] or j["printer"]
         self.db.execute("UPDATE jobs SET send_status='sending' WHERE id=?", (jid,))
+        gcode = Path(j["gcode_path"])
         try:
-            out = self.up.submit_job(Path(j["gcode_path"]), Path(j["model_name"]).stem + ".gcode",
-                                     self.job_spec(j, pid), f"uckslice-job-{jid}-{j['send_key']}",
-                                     actor=j["send_actor"])
+            with tempfile.TemporaryDirectory() as td:
+                if j.get("send_timelapse"):  # a frame at every layer change (timelapse.py)
+                    tl = Path(td) / gcode.name
+                    if not timelapse.inject(gcode, tl):
+                        return self._fail(jid, "timelapse: no layer changes found in the G-code")
+                    gcode = tl
+                out = self.up.submit_job(gcode, Path(j["model_name"]).stem + ".gcode",
+                                         self.job_spec(j, pid), f"uckslice-job-{jid}-{j['send_key']}",
+                                         actor=j["send_actor"])
         except UckprintError as e:
             return self._fail(jid, e.message)
         n = self.db.execute("UPDATE jobs SET send_status='sent', sent=TRUE, send_error=NULL, uckprint_job_id=?, "

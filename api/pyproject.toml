@@ -17,6 +17,7 @@ dependencies = [
   "mcp>=2,<3",
   "pywebpush>=2.0",
   "psycopg[binary,pool]>=3.2",
+  "imageio-ffmpeg>=0.5",  # a static ffmpeg (with libx264) for timelapse videos; no apt packages
 ]
 
 [project.optional-dependencies]

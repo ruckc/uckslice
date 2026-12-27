@@ -21,7 +21,7 @@ from .send_queue import SendError, SendQueue
 from .mcp import mount_mcp
 from .printer_status import router as status_router
 from .uckprint import Uckprint, UckprintError
-from . import controls
+from . import controls, timelapse
 from .uckprint_events import UckprintWatcher
 from .profile_editor import EditorError, ProfileEditor
 from .profiles import ProfileStore
@@ -46,6 +46,8 @@ class ResendRequest(BaseModel):
 class PrintRequest(BaseModel):
     # the person confirmed at the printer: bed clear, the job's filament loaded and its nozzle fitted
     confirm: bool = False
+    # a layer timelapse (printers whose firmware has the TIMELAPSE_FRAME macro, see timelapse.py)
+    timelapse: bool = False
 
 
 class PrinterAction(BaseModel):
@@ -122,6 +124,8 @@ def create_app(settings: Settings | None = None, engine: EngineAdapter | None = 
         app.state.sender = SendQueue(app.state.db, app.state.uckprint, app.state.printers, s.public_url)
         app.state.sender.notifier = app.state.push
         app.state.queue.start()
+        app.state.timelapse = timelapse.Renderer(app.state.db, app.state.uckprint, s.data_dir)
+        app.state.watcher.renderer = app.state.timelapse
         app.state.sender.start()
         app.state.watcher.start()
         yield
@@ -278,10 +282,11 @@ def create_app(settings: Settings | None = None, engine: EngineAdapter | None = 
     def get_job(jid: int, request: Request):
         return job_view(request.app.state, jid)
 
-    def enqueue_send(st, request, jid, pid, start: bool = False):
+    def enqueue_send(st, request, jid, pid, start: bool = False, timelapse: bool = False):
         """Validate and queue the send (a HELD uckprint job, or with start one uckprint starts); the worker uploads."""
         try:
-            st.sender.enqueue(jid, pid, identity.user_label(identity.request_user(request)), start=start)
+            st.sender.enqueue(jid, pid, identity.user_label(identity.request_user(request)), start=start,
+                              timelapse=timelapse)
         except SendError as e:
             raise HTTPException(e.status, e.message)
 
@@ -324,6 +329,10 @@ def create_app(settings: Settings | None = None, engine: EngineAdapter | None = 
                 return None
             raise HTTPException(502, f"can't reach uckprint: {e.message}")
 
+    def timelapse_ok(p):
+        """uckprint reports the macro once connected to Klipper; absent counts as no."""
+        return bool(p and ((p.get("firmware") or {}).get("capabilities") or {}).get("timelapse_macro") is True)
+
     def next_action(j, uj, p, name):
         """What Print does right now: `print` (idle printer, empty queue: confirm the bed and start), `queue` (printer
         busy or others waiting: add to its queue, nothing to confirm yet) or `none` with the reason."""
@@ -349,9 +358,12 @@ def create_app(settings: Settings | None = None, engine: EngineAdapter | None = 
         pid = j["printer"]
         name = st.printers.get(pid, {}).get("name", pid)
         uj = current_uj(st, j)
-        action, why = next_action(j, uj, printer_snapshot(st, pid), name)
+        p = printer_snapshot(st, pid)
+        action, why = next_action(j, uj, p, name)
         if action == "none":
             raise HTTPException(409, why)
+        if body.timelapse and not timelapse_ok(p):
+            raise HTTPException(422, f"{name} can't record a timelapse (no camera or no TIMELAPSE_FRAME macro)")
         actor = identity.user_label(identity.request_user(request))
         if action == "print":
             if not body.confirm:
@@ -363,9 +375,16 @@ def create_app(settings: Settings | None = None, engine: EngineAdapter | None = 
                 raise HTTPException(e.status if 400 <= e.status < 500 else 502, e.message)
             readiness.resolve_open(pid, st.db)
         spec = {"hold": False, "require_ready": action == "print"}
+        had_frames = bool(uj and (uj.get("metadata") or {}).get("timelapse_frames"))
         try:
+            if uj is not None and body.timelapse != had_frames:
+                # uckprint's stored file has (or lacks) the frame marker: upload the G-code again, made to match
+                if uj.get("state") == "held":
+                    st.uckprint.job_action(uj["id"], {"action": "cancel", "reason": "sent again from uckslice"},
+                                           actor=actor)
+                uj = None
             if uj is None:
-                enqueue_send(st, request, jid, pid, start=True)
+                enqueue_send(st, request, jid, pid, start=True, timelapse=body.timelapse)
             elif uj.get("state") == "held":
                 st.uckprint.patch_job(uj["id"], spec, actor=actor)
             else:  # ended (failed/cancelled/completed): a new uckprint job from the stored file
@@ -421,7 +440,7 @@ def create_app(settings: Settings | None = None, engine: EngineAdapter | None = 
                        progress={"percent": prog.get("percent"), "time_left_s": prog.get("remaining_s"),
                                  "layer": prog.get("layer")})
         action, why = next_action(j, u if pid == j["printer"] else None, p, name)
-        return {**out, "action": action, "action_reason": why}
+        return {**out, "action": action, "action_reason": why, "timelapse_supported": timelapse_ok(p)}
 
     @app.get("/api/printers/{pid}/queue")
     def printer_queue(pid: str, request: Request):
@@ -449,10 +468,34 @@ def create_app(settings: Settings | None = None, engine: EngineAdapter | None = 
         """Past and current prints across printers, newest first, with what is needed to print them again."""
         rows = request.app.state.db.all(
             "SELECT p.id, p.job_id, p.model_id, p.printer, p.outcome, p.verdict, p.end_reason, p.started_at, "
-            "p.ended_at, j.model_name, j.filament, j.nozzle, j.status AS job_status FROM prints p "
+            "p.ended_at, p.timelapse, j.model_name, j.filament, j.nozzle, j.status AS job_status FROM prints p "
             "LEFT JOIN jobs j ON j.id = p.job_id ORDER BY COALESCE(p.ended_at, p.started_at, p.created_at) DESC "
             "LIMIT ?", (max(1, min(limit, 200)),))
         return [dict(r) for r in rows]
+
+    def print_row(st, print_id):
+        r = st.db.one("SELECT id, uckprint_job_id, timelapse FROM prints WHERE id=?", (print_id,))
+        if not r:
+            raise HTTPException(404, "no such print")
+        return r
+
+    @app.get("/api/prints/{print_id}/timelapse.mp4")
+    def timelapse_video(print_id: int, request: Request):
+        st = request.app.state
+        r = print_row(st, print_id)
+        f = r["uckprint_job_id"] and timelapse.video_path(st.s.data_dir, r["uckprint_job_id"])
+        if not f or not f.is_file():
+            raise HTTPException(404, "no timelapse video for this print")
+        return FileResponse(f, media_type="video/mp4", filename=f"print-{print_id}-timelapse.mp4")
+
+    @app.post("/api/prints/{print_id}/timelapse", status_code=202)
+    def timelapse_render(print_id: int, request: Request):
+        """Render (again) from the frames uckprint keeps, e.g. after a failed render."""
+        st = request.app.state
+        r = print_row(st, print_id)
+        if not r["uckprint_job_id"] or not st.timelapse.start(r["uckprint_job_id"]):
+            raise HTTPException(409, f"timelapse is {r['timelapse'] or 'not recorded'}")
+        return {"timelapse": "rendering"}
 
     @app.delete("/api/printers/{pid}/queue/{ujid}", status_code=204)
     def remove_from_queue(pid: str, ujid: str, request: Request):

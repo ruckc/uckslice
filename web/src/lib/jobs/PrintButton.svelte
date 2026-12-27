@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { Button, Dialog, toasts } from '@ruckc/truss-ui';
+	import { Button, Checkbox, Dialog, toasts } from '@ruckc/truss-ui';
 	import { jobsApi, type PrintStatus } from '../jobs';
 
 	/** The one Print button. What it does follows the printer, as the API reports it (print-status `action`):
@@ -30,6 +30,12 @@
 
 	let busy = $state(false);
 	let confirming = $state(false);
+	/** printers with a timelapse macro get the dialog for queueing too, for the Timelapse choice */
+	let dialogAction = $state<'print' | 'queue'>('print');
+	let canTimelapse = $state(false);
+	// the last choice, per printer, is the default next time
+	const tlKey = $derived(`uckslice.timelapse.${printerName}`);
+	let timelapse = $state(false);
 
 	const action = $derived(status?.action ?? 'print');
 	const text = $derived(
@@ -43,8 +49,10 @@
 	async function go(confirm: boolean) {
 		confirming = false;
 		busy = true;
+		const tl = canTimelapse && timelapse;
+		if (canTimelapse) localStorage.setItem(tlKey, tl ? '1' : '0');
 		try {
-			const r = await jobsApi.print(jobId, confirm);
+			const r = await jobsApi.print(jobId, confirm, tl);
 			toasts.success(r.message);
 			onchange?.();
 		} catch (e) {
@@ -65,9 +73,13 @@
 			return;
 		}
 		busy = false;
+		canTimelapse = !!s.timelapse_supported;
+		timelapse = canTimelapse && localStorage.getItem(tlKey) === '1';
 		if (s.action === 'none') toasts.danger(s.action_reason ?? 'Not available right now');
-		else if (s.action === 'print') confirming = true;
-		else await go(false);
+		else if (s.action === 'print' || canTimelapse) {
+			dialogAction = s.action;
+			confirming = true;
+		} else await go(false);
 	}
 </script>
 
@@ -94,13 +106,29 @@
 	</Button>
 {/if}
 
-<Dialog bind:open={confirming} title={`Start on ${printerName}?`} size="sm">
-	<p>
-		The bed is clear, {(filament ?? '').toUpperCase()} is loaded and the {nozzle} mm nozzle is fitted
-		on {printerName}.
-	</p>
+<Dialog
+	bind:open={confirming}
+	title={dialogAction === 'print' ? `Start on ${printerName}?` : `Add to ${printerName} queue`}
+	size="sm"
+>
+	{#if dialogAction === 'print'}
+		<p>
+			The bed is clear, {(filament ?? '').toUpperCase()} is loaded and the {nozzle} mm nozzle is fitted
+			on {printerName}.
+		</p>
+	{/if}
+	{#if canTimelapse}
+		<Checkbox
+			label="Record a timelapse (parks the head out of view at each layer, about 3 s per layer)"
+			bind:checked={timelapse}
+		/>
+	{/if}
 	{#snippet footer()}
 		<Button variant="tonal" onclick={() => (confirming = false)}>Cancel</Button>
-		<Button intent="primary" icon="print" onclick={() => go(true)}>Print</Button>
+		{#if dialogAction === 'print'}
+			<Button intent="primary" icon="print" onclick={() => go(true)}>Print</Button>
+		{:else}
+			<Button intent="primary" icon="list" onclick={() => go(false)}>Add to queue</Button>
+		{/if}
 	{/snippet}
 </Dialog>

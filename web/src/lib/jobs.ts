@@ -43,6 +43,8 @@ export interface PrintStatus {
 	action: 'print' | 'queue' | 'none';
 	action_reason: string | null;
 	printer_state: string | null;
+	/** the printer can record a layer timelapse (camera + TIMELAPSE_FRAME macro) */
+	timelapse_supported?: boolean;
 }
 
 /** GET /api/prints/recent: past and current prints, newest first. */
@@ -60,6 +62,8 @@ export interface RecentPrint {
 	filament: string | null;
 	nozzle: string | null;
 	job_status: string | null;
+	/** null (none) | rendering | ready | "failed: why" */
+	timelapse: string | null;
 }
 
 export const isSending = (j: Pick<ApiJob, 'send_status'>) =>
@@ -106,15 +110,20 @@ export const jobsApi = {
 	/** Print (idle printer: `confirm` = bed clear, filament and nozzle fitted) or add to the printer's queue (busy). */
 	print: async (
 		id: number | string,
-		confirm = false
+		confirm = false,
+		timelapse = false
 	): Promise<ApiJob & { action: 'print' | 'queue'; message: string; status_url: string }> =>
 		(
 			await req(`/jobs/${id}/print`, {
 				method: 'POST',
 				headers: { 'content-type': 'application/json' },
-				body: JSON.stringify({ confirm })
+				body: JSON.stringify({ confirm, timelapse })
 			})
 		).json(),
+	timelapseUrl: (printId: number) => `/api/prints/${printId}/timelapse.mp4`,
+	renderTimelapse: async (printId: number): Promise<void> => {
+		await req(`/prints/${printId}/timelapse`, { method: 'POST' });
+	},
 	recentPrints: async (limit = 30): Promise<RecentPrint[]> =>
 		(await req(`/prints/recent?limit=${limit}`)).json(),
 	printers: async (): Promise<{ id: string; name: string; bed?: Bed }[]> =>

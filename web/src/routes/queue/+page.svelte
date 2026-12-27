@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { Badge, Button, Card, Page, ProgressBar } from '@ruckc/truss-ui';
+	import { Badge, Button, Card, Dialog, Page, ProgressBar, toasts } from '@ruckc/truss-ui';
 	import { onMount } from 'svelte';
 	import PrintButton from '../../lib/jobs/PrintButton.svelte';
 	import QueueList from '../../lib/jobs/QueueList.svelte';
@@ -17,6 +17,21 @@
 	let status = $state<Record<string, PrinterStatus>>({});
 	let queues = $state<Record<string, QueueItem[]>>({});
 	let past = $state<RecentPrint[]>([]);
+	let watching = $state<RecentPrint | null>(null);
+	let watchOpen = $state(false);
+	const watch = (r: RecentPrint) => {
+		watching = r;
+		watchOpen = true;
+	};
+	async function rerender(r: RecentPrint) {
+		try {
+			await jobsApi.renderTimelapse(r.id);
+			toasts.success('Rendering the timelapse…');
+			void refresh();
+		} catch (e) {
+			toasts.danger(e instanceof Error ? e.message : String(e));
+		}
+	}
 
 	async function refresh() {
 		await Promise.allSettled([
@@ -136,6 +151,26 @@
 							{when(r)}{r.outcome === 'failed' && r.end_reason ? ` · ${r.end_reason}` : ''}
 						</small>
 					</span>
+					{#if r.timelapse === 'ready'}
+						<Button
+							size="sm"
+							variant="tonal"
+							icon="play"
+							aria-label="Watch timelapse"
+							onclick={() => watch(r)}
+						/>
+					{:else if r.timelapse === 'rendering'}
+						<small class="muted">Timelapse rendering…</small>
+					{:else if r.timelapse?.startsWith('failed')}
+						<Button
+							size="sm"
+							variant="minimal"
+							icon="refresh"
+							aria-label="Render timelapse again"
+							tooltip={`Timelapse ${r.timelapse}. Render again`}
+							onclick={() => rerender(r)}
+						/>
+					{/if}
 					{#if r.job_id && r.job_status === 'done'}
 						<PrintButton
 							jobId={r.job_id}
@@ -153,9 +188,40 @@
 	{:else}
 		<p class="muted">No prints yet.</p>
 	{/if}
+	<Dialog bind:open={watchOpen} title={`Timelapse: ${watching?.model_name ?? 'print'}`} size="lg">
+		{#if watching && watchOpen}
+			<video
+				class="timelapse"
+				src={jobsApi.timelapseUrl(watching.id)}
+				controls
+				autoplay
+				muted
+				loop
+				playsinline
+			></video>
+		{/if}
+		{#snippet footer()}
+			{#if watching}
+				<Button
+					variant="tonal"
+					icon="download"
+					href={jobsApi.timelapseUrl(watching.id)}
+					download={`${watching.model_name ?? 'print'}-timelapse.mp4`}
+				>
+					Download
+				</Button>
+			{/if}
+		{/snippet}
+	</Dialog>
 </Page>
 
 <style>
+	.timelapse {
+		width: 100%;
+		max-height: 70vh;
+		background: #000;
+		border-radius: 4px;
+	}
 	.printers {
 		display: grid;
 		grid-template-columns: repeat(auto-fill, minmax(min(100%, 24rem), 1fr));

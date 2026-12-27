@@ -150,6 +150,9 @@ class FakeUckprint:
         self.pstate: dict[str, str] = {}  # printer id -> state (default idle)
         self.fail_patch = None  # a response PATCH /jobs/{id} returns instead
         self.actions: list[tuple[str, dict]] = []
+        self.timelapse_macro = False  # firmware.capabilities.timelapse_macro on GET /printers/{id}
+        self.timelapse_tar: bytes | None = None  # GET /jobs/{id}/timelapse.tar
+        self.timelapse_deleted: list[str] = []
 
     @staticmethod
     def problem(status, code, detail, blocked=None):
@@ -170,7 +173,8 @@ class FakeUckprint:
             "readiness": self.readiness[pid], "current_job": None,
             "queue": {"paused": False,
                       "length": sum(1 for j in self.jobs.values() if j["printer"] == pid and j["state"] == "queued")},
-            "camera_ids": [], **({"current_job": {"id": self.current[pid]}} if pid in self.current else {})})
+            "camera_ids": [], **({"current_job": {"id": self.current[pid]}} if pid in self.current else {}),
+            **({"firmware": {"capabilities": {"timelapse_macro": True}}} if self.timelapse_macro else {})})
 
     def get_readiness(self, request, pid):
         return httpx.Response(200, json=self.readiness[pid])
@@ -203,6 +207,15 @@ class FakeUckprint:
                           "actor": request.headers.get("x-uckprint-actor")}
         self.keys[key] = jid
         return httpx.Response(201, json=self.jobs[jid])
+
+    def timelapse_get(self, request, jid):
+        if self.timelapse_tar is None:
+            return self.problem(404, "not_found", "no timelapse")
+        return httpx.Response(200, content=self.timelapse_tar, headers={"content-type": "application/x-tar"})
+
+    def timelapse_delete(self, request, jid):
+        self.timelapse_deleted.append(jid)
+        return httpx.Response(204)
 
     def list_jobs(self, request):
         system = request.url.params.get("source_system")
@@ -291,6 +304,8 @@ class FakeUckprint:
         router.get(f"{b}/jobs").mock(side_effect=self.list_jobs)
         router.post(f"{b}/jobs").mock(side_effect=self.submit)
         router.get(url__regex=rf"^{b}/jobs/(?P<jid>[^/]+)$").mock(side_effect=self.get_job)
+        router.get(url__regex=rf"^{b}/jobs/(?P<jid>[^/]+)/timelapse\.tar$").mock(side_effect=self.timelapse_get)
+        router.delete(url__regex=rf"^{b}/jobs/(?P<jid>[^/]+)/timelapse$").mock(side_effect=self.timelapse_delete)
         router.patch(url__regex=rf"^{b}/jobs/(?P<jid>[^/]+)$").mock(side_effect=self.patch_job)
         router.get(f"{b}/cameras").mock(side_effect=self.cameras)
         router.get(f"{b}/firmware").mock(side_effect=self.firmware)
