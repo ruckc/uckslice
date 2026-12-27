@@ -55,13 +55,13 @@ class Renderer:
 
     def __init__(self, db, up: Uckprint, data_dir: Path, ffmpeg: str | None = None):
         self.db, self.up, self.data_dir, self.ffmpeg = db, up, data_dir, ffmpeg
+        self._lock = threading.Lock()
 
     def _ffmpeg(self) -> str:
         if not self.ffmpeg:
             import imageio_ffmpeg  # the static binary from the wheel
             self.ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
         return self.ffmpeg
-        self._lock = threading.Lock()
 
     def start(self, ujid: str) -> bool:
         """Render in the background if uckprint has frames for this job and no render ran yet."""
