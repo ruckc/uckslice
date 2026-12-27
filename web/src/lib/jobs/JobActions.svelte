@@ -1,8 +1,8 @@
 <script lang="ts">
-	import { goto } from '$app/navigation';
-	import { Button, ConfirmPopover, Dialog, MenuButton, toasts } from '@ruckc/truss-ui';
+	import { Button, Dialog, MenuButton, toasts } from '@ruckc/truss-ui';
 	import type { MenuEntry } from '@ruckc/truss-ui';
-	import { isSending, jobsApi, type ApiJob } from '../jobs';
+	import PrintButton from './PrintButton.svelte';
+	import { isSending, jobsApi, type ApiJob, type PrintStatus } from '../jobs';
 
 	/** A job's actions: Print on its printer (the default), everything else in the ⋯ menu. */
 	let {
@@ -10,7 +10,8 @@
 		printers,
 		onchange,
 		ondeleted,
-		view = true
+		view = true,
+		status = null
 	}: {
 		job: ApiJob;
 		printers: { id: string; name: string }[];
@@ -18,9 +19,10 @@
 		ondeleted?: () => void;
 		/** offer View (lists of jobs; not on the job itself) */
 		view?: boolean;
+		/** the job's print status (the job panel polls it): sets the Print button's label */
+		status?: PrintStatus | null;
 	} = $props();
 
-	let busy = $state(false);
 	let deleting = $state(false);
 
 	const ready = $derived(job.status === 'done');
@@ -31,34 +33,6 @@
 		job.model_id ? `/models/${job.model_id}/jobs/${job.id}` : `/jobs/${job.id}`
 	);
 	const fileName = $derived(job.model_name.replace(/\.[^.]+$/, '') + '.gcode');
-
-	async function print() {
-		busy = true;
-		try {
-			await jobsApi.print(job.id);
-			toasts.success(`Sent to ${printerName}; its progress shows on the job`);
-			onchange?.();
-			// in a list, open the job, where the print's progress (or why it stopped) is shown
-			if (view) await goto(viewHref);
-		} catch (e) {
-			toasts.danger(`Print on ${printerName} failed: ${e instanceof Error ? e.message : e}`);
-		} finally {
-			busy = false;
-		}
-	}
-
-	async function upload() {
-		busy = true;
-		try {
-			await jobsApi.resend(job.id, job.printer);
-			toasts.success(`Uploading to ${printerName}; it waits there until started`);
-			onchange?.();
-		} catch (e) {
-			toasts.danger(`Upload to ${printerName} failed: ${e instanceof Error ? e.message : e}`);
-		} finally {
-			busy = false;
-		}
-	}
 
 	function download() {
 		const a = document.createElement('a');
@@ -87,17 +61,6 @@
 			tooltip: ready ? undefined : 'G-code is not ready',
 			onselect: download
 		},
-		...(laser
-			? []
-			: [
-					{
-						label: `Upload to ${printerName} without starting`,
-						icon: 'upload' as const,
-						disabled: !ready || busy || sending,
-						tooltip: sending ? 'Upload in progress' : ready ? undefined : 'G-code is not ready',
-						onselect: () => void upload()
-					}
-				]),
 		{ divider: true },
 		{
 			label: 'Delete…',
@@ -116,37 +79,17 @@
 <div class="actions">
 	{#if !laser}
 		<!-- G-code is made for one printer: it prints only there (slice again for another) -->
-		<ConfirmPopover
-			message={`Bed clear, ${job.filament.toUpperCase()} loaded and the ${job.nozzle} mm nozzle fitted on ${printerName}?`}
-			confirmLabel="Print"
-			onconfirm={print}
-		>
-			{#snippet trigger(props)}
-				<!-- in a list the printer has its own column: icon only, its name is the tooltip -->
-				{#if view}
-					<Button
-						size="sm"
-						intent="primary"
-						icon="print"
-						aria-label={`Print on ${printerName}`}
-						disabled={!ready || busy || sending}
-						disabledReason={sending ? 'Upload in progress' : 'G-code is not ready'}
-						{...props}
-					/>
-				{:else}
-					<Button
-						size="sm"
-						intent="primary"
-						icon="print"
-						disabled={!ready || busy || sending}
-						disabledReason={sending ? 'Upload in progress' : 'G-code is not ready'}
-						{...props}
-					>
-						Print on {printerName}
-					</Button>
-				{/if}
-			{/snippet}
-		</ConfirmPopover>
+		{#if ready}
+			<PrintButton
+				jobId={job.id}
+				{printerName}
+				filament={job.filament}
+				nozzle={job.nozzle}
+				{status}
+				compact={view}
+				{onchange}
+			/>
+		{/if}
 	{/if}
 	<MenuButton
 		label={`More actions for job ${job.id}`}

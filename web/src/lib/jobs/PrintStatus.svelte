@@ -1,10 +1,10 @@
 <script lang="ts">
-	import { Callout, Button, ProgressBar, Spinner } from '@ruckc/truss-ui';
-	import { jobsApi, type ApiJob, type PrintStatus } from '../jobs';
+	import { Button, Callout, ProgressBar, Spinner } from '@ruckc/truss-ui';
+	import type { PrintStatus } from '../jobs';
 
-	/** Where this job's print stands, in words, polled while it is on its way: uploading, waiting (and why), printing,
-	 * or how it ended (uckprint's error, e.g. a Klipper homing failure). Links to the printer for the live camera. */
-	let { job }: { job: ApiJob } = $props();
+	/** Where this job's print stands, in words: uploading, waiting (and why), printing, or how it ended (uckprint's
+	 * error, e.g. a Klipper shutdown). The job panel polls the status and passes it in. */
+	let { s }: { s: PrintStatus | null } = $props();
 
 	const LIVE = [
 		'uploading',
@@ -16,32 +16,6 @@
 		'cancelling',
 		'unknown'
 	];
-	let s = $state<PrintStatus | null>(null);
-
-	$effect(() => {
-		// re-read when the job's upload changes (Print pressed, upload done), then poll while the print is live
-		void job.send_status;
-		void job.uckprint_job_id;
-		const id = job.id;
-		let stop = false;
-		let timer: ReturnType<typeof setTimeout> | undefined;
-		const tick = async () => {
-			try {
-				const r = await jobsApi.printStatus(id);
-				if (stop) return;
-				s = r;
-				if (LIVE.includes(r.stage)) timer = setTimeout(tick, 3000);
-			} catch {
-				if (!stop) timer = setTimeout(tick, 10000);
-			}
-		};
-		void tick();
-		return () => {
-			stop = true;
-			clearTimeout(timer);
-		};
-	});
-
 	const failed = $derived(s?.stage === 'failed' || s?.stage === 'upload_failed');
 	const waiting = $derived(s?.stage === 'queued' && !!s.blocked_reason);
 </script>

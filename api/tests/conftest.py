@@ -144,6 +144,7 @@ class FakeUckprint:
         self.stream_requests: list[httpx.Request] = []
         self.current = {}  # printer id -> uckprint job id printing now
         self.reprints: list = []
+        self.pstate: dict[str, str] = {}  # printer id -> state (default idle)
         self.fail_patch = None  # a response PATCH /jobs/{id} returns instead
         self.actions: list[tuple[str, dict]] = []
 
@@ -161,9 +162,11 @@ class FakeUckprint:
         if pid not in self.readiness:
             return self.problem(404, "not_found", f"no printer {pid}")
         return httpx.Response(200, json={
-            "id": pid, "name": pid, "connection": "connected", "state": "idle", "error": None,
+            "id": pid, "name": pid, "connection": "connected", "state": self.pstate.get(pid, "idle"), "error": None,
             "heaters": {"tool0": {"actual": 21.0, "target": 0.0}, "bed": {"actual": 20.0, "target": 0.0}},
-            "readiness": self.readiness[pid], "queue": {"paused": False, "length": 0}, "current_job": None,
+            "readiness": self.readiness[pid], "current_job": None,
+            "queue": {"paused": False,
+                      "length": sum(1 for j in self.jobs.values() if j["printer"] == pid and j["state"] == "queued")},
             "camera_ids": [], **({"current_job": {"id": self.current[pid]}} if pid in self.current else {})})
 
     def get_readiness(self, request, pid):
@@ -200,7 +203,9 @@ class FakeUckprint:
 
     def list_jobs(self, request):
         system = request.url.params.get("source_system")
-        jobs = [j for j in self.jobs.values() if not system or (j.get("source") or {}).get("system") == system]
+        q = request.url.params
+        jobs = [j for j in self.jobs.values() if (not system or (j.get("source") or {}).get("system") == system)
+                and (not q.get("printer") or j["printer"] == q["printer"]) and (not q.get("state") or j["state"] == q["state"])]
         return httpx.Response(200, json={"jobs": jobs, "next_cursor": None})
 
     def get_job(self, request, jid):
@@ -249,7 +254,10 @@ class FakeUckprint:
     def job_action(self, request, jid):
         if jid not in self.jobs:
             return self.problem(404, "not_found", jid)
-        self.actions.append((jid, json.loads(request.content)))
+        b = json.loads(request.content)
+        self.actions.append((jid, b))
+        if b.get("action") == "cancel":
+            self.jobs[jid]["state"] = "cancelled"
         return httpx.Response(200, json=self.jobs[jid])
 
     def install(self, router):

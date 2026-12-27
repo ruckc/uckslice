@@ -11,12 +11,14 @@
 	} from '@ruckc/truss-ui';
 	import { onMount } from 'svelte';
 	import CameraView from './CameraView.svelte';
+	import QueueList from './jobs/QueueList.svelte';
 	import {
 		operatorApi,
 		poll,
 		type OperatorRequest,
 		type PrinterInfo,
 		type PrinterStatus,
+		type QueueItem,
 		type Readiness
 	} from './operator.svelte';
 
@@ -37,6 +39,7 @@
 
 	let status = $state<PrinterStatus | null>(null);
 	let readiness = $state<Readiness | null>(null);
+	let queue = $state<QueueItem[]>([]);
 	let clear = $state(false);
 	let filament = $state<string | null>(null);
 	let nozzle = $state<string | null>(null);
@@ -46,10 +49,12 @@
 	const mine = $derived(requests.filter((r) => r.printer_id === printer.id));
 
 	async function refresh() {
-		const [s, r] = await Promise.allSettled([
+		const [s, r, q] = await Promise.allSettled([
 			operatorApi.status(printer.id),
-			operatorApi.readiness(printer.id)
+			operatorApi.readiness(printer.id),
+			operatorApi.queue(printer.id)
 		]);
+		if (q.status === 'fulfilled') queue = q.value;
 		if (s.status === 'fulfilled') status = s.value;
 		else status = { available: false, reason: 'backend', message: `Backend error: ${s.reason}` };
 		if (r.status === 'fulfilled') {
@@ -62,7 +67,7 @@
 	onMount(() => {
 		nozzle = printer.nozzles.length === 1 ? printer.nozzles[0] : null;
 		void refresh();
-		return poll(refresh);
+		return poll(refresh, 5000);
 	});
 
 	async function markReady() {
@@ -109,6 +114,27 @@
 		!!status?.available && ['printing', 'pausing'].includes(status.state ?? '')
 	);
 	const paused = $derived(!!status?.available && status.state === 'paused');
+	/** connected and doing nothing: the only time the bed can be confirmed or the next job started */
+	const idle = $derived(
+		!!status?.available && status.connection === 'connected' && status.state === 'idle'
+	);
+	const badge = $derived.by(
+		(): { text: string; intent: 'success' | 'warning' | 'primary' | 'danger' | 'neutral' } => {
+			if (!status) return { text: '…', intent: 'neutral' };
+			if (!status.available) return { text: 'Unreachable', intent: 'danger' };
+			if (status.connection !== 'connected')
+				return {
+					text: status.connection === 'released' ? 'Released' : 'Offline',
+					intent: 'danger'
+				};
+			if (printing)
+				return { text: `Printing ${Math.round(status.progress.percent ?? 0)}%`, intent: 'primary' };
+			if (paused) return { text: 'Paused', intent: 'warning' };
+			if (idle)
+				return ready ? { text: 'Ready', intent: 'success' } : { text: 'Idle', intent: 'neutral' };
+			return { text: status.state, intent: 'warning' };
+		}
+	);
 
 	async function act(action: 'pause' | 'resume' | 'cancel') {
 		busy = true;
@@ -134,9 +160,7 @@
 			{:else}
 				<strong>{printer.name}</strong>
 			{/if}
-			<Badge intent={ready ? 'success' : 'warning'} data-testid="readiness-badge">
-				{ready ? 'Ready' : 'Needs reset'}
-			</Badge>
+			<Badge intent={badge.intent} data-testid="state-badge">{badge.text}</Badge>
 		</div>
 	{/snippet}
 
@@ -235,63 +259,68 @@
 		{/if}
 	</section>
 
-	<section aria-label="Readiness">
-		<h3>Readiness</h3>
-		{#if readiness}
-			<div class="grid">
-				<span class="k">Filament</span><span>{readiness.filament ?? 'none declared'}</span>
-				<span class="k">Nozzle</span><span>
-					{readiness.nozzle ? `${readiness.nozzle} mm` : 'none declared'}
-				</span>
-				<span class="k">Confirmed</span>
-				<span>
-					{readiness.confirmed_at ? new Date(readiness.confirmed_at).toLocaleString() : 'never'}
-					{readiness.confirmed_by ? `by ${readiness.confirmed_by}` : ''}
-				</span>
-				{#if !ready && readiness.reason}
-					<span class="k">Why</span><span>{readiness.reason}</span>
-				{/if}
-			</div>
-		{/if}
-		{#each mine as r (r.id)}
-			<p class="req">Operator request: {r.message || r.action}</p>
-		{/each}
+	{#if status?.available}
+		<section aria-label="Queue">
+			<h3>Up next</h3>
+			<QueueList
+				printerId={printer.id}
+				printerName={printer.name}
+				{idle}
+				items={queue}
+				onchange={() => {
+					void refresh();
+					onchange();
+				}}
+			/>
+		</section>
+	{/if}
 
-		<form
-			class="form"
-			onsubmit={(e) => {
-				e.preventDefault();
-				void markReady();
-			}}
-		>
-			<p class="note">
-				Marking ready is <strong>your declaration</strong> that this machine is physically reset:
-				bed clear, and the filament and nozzle below actually loaded. The model's
-				<code>start_print</code>
-				is refused until you do this, and uckprint starts no queued job either.
-			</p>
-			<Checkbox label="Bed is clear" bind:checked={clear} />
-			<Select
-				label="Filament loaded"
-				options={filaments.map((f) => ({ value: f, label: f.toUpperCase() }))}
-				bind:value={filament}
-			/>
-			<Select
-				label="Nozzle installed"
-				options={printer.nozzles.map((n) => ({ value: n, label: `${n} mm` }))}
-				bind:value={nozzle}
-			/>
-			{#if error}<p class="warn" role="alert">{error}</p>{/if}
-			<div class="actions">
-				<Button type="submit" intent="primary" disabled={busy || !clear || !filament || !nozzle}>
-					Mark ready
-				</Button>
-				<Button type="button" variant="minimal" disabled={busy || !ready} onclick={needsReset}>
-					Needs reset
-				</Button>
-			</div>
-		</form>
-	</section>
+	{#each mine as r (r.id)}
+		<p class="req">Operator request: {r.message || r.action}</p>
+	{/each}
+
+	{#if idle && readiness}
+		<!-- only while idle: during a print uckprint already counts the bed as not clear for the next job -->
+		<details class="readiness">
+			<summary>
+				Loaded: {readiness.filament?.toUpperCase() ?? 'nothing declared'}{readiness.nozzle
+					? ` · ${readiness.nozzle} mm`
+					: ''} · {ready ? 'bed confirmed clear' : 'bed not confirmed'}
+			</summary>
+			<form
+				class="form"
+				onsubmit={(e) => {
+					e.preventDefault();
+					void markReady();
+				}}
+			>
+				<p class="note">
+					Only needed for jobs started from elsewhere (e.g. Claude): Print and Start next confirm
+					this for you.
+				</p>
+				<Checkbox label="Bed is clear" bind:checked={clear} />
+				<Select
+					label="Filament loaded"
+					options={filaments.map((f) => ({ value: f, label: f.toUpperCase() }))}
+					bind:value={filament}
+				/>
+				<Select
+					label="Nozzle installed"
+					options={printer.nozzles.map((n) => ({ value: n, label: `${n} mm` }))}
+					bind:value={nozzle}
+				/>
+				{#if error}<p class="warn" role="alert">{error}</p>{/if}
+				<div class="actions">
+					<Button type="submit" intent="primary" disabled={busy || !clear || !filament || !nozzle}>
+						Mark ready
+					</Button>
+					<Button type="button" variant="minimal" disabled={busy || !ready} onclick={needsReset}>
+						Not ready
+					</Button>
+				</div>
+			</form>
+		</details>
+	{/if}
 </Card>
 
 <style>

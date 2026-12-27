@@ -38,7 +38,12 @@
 	});
 	const items = $derived([
 		{ label: 'Models', href: '/models', icon: 'layers', current: path.startsWith('/models') },
-		{ label: 'Jobs', href: '/jobs', icon: 'list', current: path.startsWith('/jobs') },
+		{
+			label: 'Queue',
+			href: '/queue',
+			icon: 'list',
+			current: path.startsWith('/queue') || path.startsWith('/jobs')
+		},
 		{ label: 'Profiles', href: '/profiles', icon: 'cog', current: path.startsWith('/profiles') },
 		{
 			label: openRequests.count ? `Printers (${openRequests.count})` : 'Printers',

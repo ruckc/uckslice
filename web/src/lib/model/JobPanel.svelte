@@ -1,9 +1,10 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import { Callout, Badge, Button, Spinner } from '@ruckc/truss-ui';
 	import JobActions from '../jobs/JobActions.svelte';
 	import JobLog from '../jobs/JobLog.svelte';
 	import PrintStatus from '../jobs/PrintStatus.svelte';
-	import { isActive, type ApiJob } from '../jobs';
+	import { isActive, jobsApi, type ApiJob, type PrintStatus as PS } from '../jobs';
 	import { BENCH_NAMES } from '../benchmarks';
 	import { fmtDuration, type LaserRun } from '../laser';
 	import { fmtTime } from '../catalog';
@@ -30,6 +31,40 @@
 			? ((job as ApiJob & { laser?: LaserRun }).laser ?? null)
 			: null
 	);
+	// the print's status and what Print does now; every 3 s while something is happening, else every 15 s (the printer
+	// may finish another job, turning "Add to queue" into "Print")
+	let ps = $state<PS | null>(null);
+	const LIVE = ['uploading', 'queued', 'starting', 'printing', 'pausing', 'paused', 'cancelling'];
+	async function loadStatus() {
+		if (job.status !== 'done') return;
+		try {
+			ps = await jobsApi.printStatus(job.id);
+		} catch {
+			/* keep the last one */
+		}
+	}
+	// the parent re-fetches the job (a new object each time): reload only when what matters changes
+	const key = $derived(`${job.id}:${job.status}:${job.send_status}:${job.uckprint_job_id}`);
+	let shownFor = $state(0);
+	$effect(() => {
+		void key;
+		untrack(() => {
+			if (job.id !== shownFor) {
+				shownFor = job.id;
+				ps = null;
+			}
+			void loadStatus();
+		});
+	});
+	$effect(() => {
+		if (job.status !== 'done') return;
+		const t = setInterval(() => void loadStatus(), ps && LIVE.includes(ps.stage) ? 3000 : 15000);
+		return () => clearInterval(t);
+	});
+	function changed() {
+		void loadStatus();
+		onchange?.();
+	}
 	const printerName = (pid: string) => printers.find((p) => p.id === pid)?.name ?? pid;
 	const statusIntent = $derived(
 		job.status === 'done' ? 'success' : job.status === 'failed' ? 'danger' : 'primary'
@@ -101,14 +136,14 @@
 		</div>
 	{/if}
 	{#if job.status === 'done'}
-		<PrintStatus {job} />
+		<PrintStatus s={ps} />
 	{:else if job.send_status === 'queued' || job.send_status === 'sending'}
 		<p class="progress"><Spinner size={16} label="Uploading" /> Uploading to the printer…</p>
 	{/if}
-	<JobActions {job} {printers} view={false} {onchange} {ondeleted} />
+	<JobActions {job} {printers} view={false} status={ps} onchange={changed} {ondeleted} />
 	<p class="muted">
-		Print asks you to confirm the bed is clear and the filament and nozzle are right, then starts it
-		and shows its progress here, or why it stopped.
+		If the printer is free, Print asks you to confirm the bed is clear and the filament and nozzle,
+		then starts. If it's busy, it adds the job to the printer's queue.
 	</p>
 	<details>
 		<summary>Slicer log</summary>

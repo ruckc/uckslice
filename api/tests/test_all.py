@@ -408,7 +408,8 @@ def test_print_again_after_a_failure_reprints(client, uckprint):
     assert new != first and uckprint.jobs[new]["state"] == "printing"
     assert client.get(f"/api/jobs/{jid}/print-status").json()["stage"] == "printing"
     r = client.post(f"/api/jobs/{jid}/print", json={"confirm": True})  # still printing
-    assert r.status_code == 409 and "already printing" in r.json()["detail"]
+    assert r.status_code == 409 and r.json()["detail"] == "Printing on Creality Ender 5"
+
 
 
 def test_print_refusal_in_words(client, uckprint):
@@ -442,3 +443,71 @@ def test_delete_job_with_prints(client, uckprint):
                    (mid, jid, "ender5", outcome, "uckprint"))
     assert client.delete(f"/api/jobs/{jid}").status_code == 204
     assert db.one("SELECT count(*) AS n FROM prints WHERE job_id=?", (jid,))["n"] == 0
+
+
+def test_print_while_busy_adds_to_queue_without_confirm(client, uckprint):
+    uckprint.pstate["ender5"] = "printing"
+    jid = make_job(client)
+    wait_done(client, jid)
+    s = client.get(f"/api/jobs/{jid}/print-status").json()
+    assert s["action"] == "queue" and s["printer_state"] == "printing"
+    r = client.post(f"/api/jobs/{jid}/print", json={})  # nothing to confirm while it prints
+    assert r.status_code == 202 and r.json()["action"] == "queue" and "queue" in r.json()["message"]
+    assert uckprint.readiness["ender5"]["state"] == "needs_reset"  # not touched
+    wait_sent(client, jid)
+    [job] = uckprint.jobs.values()
+    assert job["state"] == "queued" and job["spec"]["hold"] is False
+    s = client.get(f"/api/jobs/{jid}/print-status").json()
+    assert s["action"] == "none" and s["action_reason"].startswith("In the queue")
+    assert client.post(f"/api/jobs/{jid}/print", json={"confirm": True}).status_code == 409  # no double print
+    q = client.get("/api/printers/ender5/queue").json()
+    assert [(x["job_id"], x["filament"], x["nozzle"]) for x in q] == [(jid, "pla", "0.4")]
+
+
+def test_queue_remove_and_start_next(client, uckprint):
+    uckprint.pstate["ender5"] = "printing"
+    jid = make_job(client)
+    wait_done(client, jid)
+    client.post(f"/api/jobs/{jid}/print", json={})
+    wait_sent(client, jid)
+    [uid] = uckprint.jobs
+    # still printing: start-next is refused
+    assert client.post("/api/printers/ender5/start-next", json={"confirm": True}).status_code == 409
+    uckprint.pstate["ender5"] = "idle"
+    assert client.post("/api/printers/ender5/start-next", json={}).status_code == 422
+    r = client.post("/api/printers/ender5/start-next", json={"confirm": True})
+    assert r.status_code == 202 and r.json()["started"]["job_id"] == jid
+    rd = uckprint.readiness["ender5"]
+    assert rd["state"] == "ready" and rd["filament"] == "pla" and rd["nozzle"] == "0.4"
+    # remove from the queue
+    assert client.delete(f"/api/printers/ender5/queue/{uid}").status_code == 204
+    assert uckprint.jobs[uid]["state"] == "cancelled" and client.get("/api/printers/ender5/queue").json() == []
+    assert client.delete(f"/api/printers/ender5/queue/{uid}").status_code == 409
+
+
+def test_queue_shows_jobs_uckslice_does_not_know(client, uckprint):
+    uckprint.jobs["j_x"] = {"id": "j_x", "printer": "ender5", "name": "stray", "state": "queued", "position": 1,
+                            "requirements": {"filament": "petg", "nozzle": "0.4"}, "source": None}
+    [q] = client.get("/api/printers/ender5/queue").json()
+    assert q["name"] == "stray" and q["job_id"] is None
+
+
+def test_delete_job_takes_it_out_of_the_printer_queue(client, uckprint):
+    uckprint.pstate["ender5"] = "printing"
+    jid = make_job(client)
+    wait_done(client, jid)
+    client.post(f"/api/jobs/{jid}/print", json={})
+    wait_sent(client, jid)
+    [uid] = uckprint.jobs
+    assert client.delete(f"/api/jobs/{jid}").status_code == 204
+    assert uckprint.jobs[uid]["state"] == "cancelled"
+
+
+def test_recent_prints(client, uckprint):
+    jid = make_job(client)
+    wait_done(client, jid)
+    db = client.app.state.db
+    db.execute("INSERT INTO prints(job_id, printer, outcome, source, ended_at) VALUES(?,?,?,?,now())",
+               (jid, "ender5", "failed", "uckprint"))
+    [p] = client.get("/api/prints/recent").json()
+    assert p["job_id"] == jid and p["outcome"] == "failed" and p["filament"] == "pla" and p["job_status"] == "done"

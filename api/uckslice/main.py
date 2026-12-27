@@ -61,6 +61,15 @@ BLOCKED = {  # uckprint's blocked_reason for a queued job that is not starting y
 }
 
 
+ACTIVE_UJ = ("queued", "starting", "printing", "pausing", "paused", "cancelling")
+
+
+def queued_count(p: dict) -> int:
+    """Jobs waiting in uckprint's queue for a printer (its `queue.length`)."""
+    q = p.get("queue") or {}
+    return int(q.get("length") or 0)
+
+
 def print_message(state: str, reason: str | None, blocked: str | None, j: dict, name: str) -> str:
     """One sentence for the person: what the print is doing, and why when it isn't."""
     if state in ("queued", "held"):
@@ -294,93 +303,191 @@ def create_app(settings: Settings | None = None, engine: EngineAdapter | None = 
         enqueue_send(st, request, jid, body.printer or j["printer"])
         return job_view(st, jid)
 
+    # --- print & queue: one Print button whose meaning follows the printer (docs/uckprint.md "Print and queue") ---
+    def printer_snapshot(st, pid):
+        """uckprint's printer (connection, state, queue) or None when it can't be asked."""
+        try:
+            return st.uckprint.printer(pid, timeout=5)
+        except UckprintError:
+            return None
+
+    def current_uj(st, j):
+        """The uckprint job this job last became (None: never sent, sent elsewhere, or uckprint dropped it)."""
+        if j["send_status"] != "sent" or not j["uckprint_job_id"] or (j["send_printer"] or j["printer"]) != j["printer"]:
+            return None
+        try:
+            return st.uckprint.job(j["uckprint_job_id"])
+        except UckprintError as e:
+            if e.status == 404:
+                return None
+            raise HTTPException(502, f"can't reach uckprint: {e.message}")
+
+    def next_action(j, uj, p, name):
+        """What Print does right now: `print` (idle printer, empty queue: confirm the bed and start), `queue` (printer
+        busy or others waiting: add to its queue, nothing to confirm yet) or `none` with the reason."""
+        if j["status"] != "done":
+            return "none", "Not sliced yet"
+        if j.get("tool") == "laser":
+            return "none", "Laser jobs are started from uckprint after focusing"
+        if j["send_status"] in ("queued", "sending"):
+            return "none", "Uploading…"
+        if uj and uj.get("state") in ACTIVE_UJ:
+            return "none", f"{'In the queue' if uj['state'] == 'queued' else uj['state'].capitalize()} on {name}"
+        if p is None:
+            return "none", f"Can't reach {name}"
+        idle = p.get("connection") == "connected" and p.get("state") == "idle"
+        return ("print" if idle and not queued_count(p) else "queue"), None
+
     @app.post("/api/jobs/{jid}/print", status_code=202)
     def print_job(jid: int, body: PrintRequest, request: Request):
-        """Print a sliced job on its printer: mark the printer ready with the job's filament and nozzle (the person
-        confirmed it), then start the uckprint job (already uploaded) or upload it not held so uckprint starts it."""
-        if not body.confirm:
-            raise HTTPException(422, "confirm that the bed is clear and the job's filament and nozzle are fitted")
+        """Print a sliced job, or add it to the printer's queue when the printer is busy. Reuses what uckprint already
+        has: releases a held upload, reprints an ended one from its stored file, else uploads."""
         st = request.app.state
         j = raw_job(st, jid)
         pid = j["printer"]
-        if j.get("tool") == "laser":
-            raise HTTPException(422, "laser jobs are started from uckprint after focusing")
-        if j["status"] != "done":
-            raise HTTPException(409, f"job is {j['status']}, not done")
-        actor = identity.user_label(identity.request_user(request))
-        try:
-            st.uckprint.set_readiness(pid, {"state": "ready", "filament": j["filament"], "nozzle": j["nozzle"]},
-                                      actor=actor)
-        except UckprintError as e:
-            raise HTTPException(e.status if 400 <= e.status < 500 else 502, e.message)
-        readiness.resolve_open(pid, st.db)
         name = st.printers.get(pid, {}).get("name", pid)
-
-        def refused(e: UckprintError):
+        uj = current_uj(st, j)
+        action, why = next_action(j, uj, printer_snapshot(st, pid), name)
+        if action == "none":
+            raise HTTPException(409, why)
+        actor = identity.user_label(identity.request_user(request))
+        if action == "print":
+            if not body.confirm:
+                raise HTTPException(422, "confirm that the bed is clear and the job's filament and nozzle are fitted")
+            try:
+                st.uckprint.set_readiness(pid, {"state": "ready", "filament": j["filament"], "nozzle": j["nozzle"]},
+                                          actor=actor)
+            except UckprintError as e:
+                raise HTTPException(e.status if 400 <= e.status < 500 else 502, e.message)
+            readiness.resolve_open(pid, st.db)
+        spec = {"hold": False, "require_ready": action == "print"}
+        try:
+            if uj is None:
+                enqueue_send(st, request, jid, pid, start=True)
+            elif uj.get("state") == "held":
+                st.uckprint.patch_job(uj["id"], spec, actor=actor)
+            else:  # ended (failed/cancelled/completed): a new uckprint job from the stored file
+                new = st.uckprint.reprint(uj["id"], spec, actor=actor)
+                st.db.execute("UPDATE jobs SET uckprint_job_id=? WHERE id=?", (new["id"], jid))
+        except UckprintError as e:
             why = BLOCKED.get(e.blocked_reason or "")
-            msg = (f"{name} won't start it: " + why.format(filament=j["filament"].upper(), nozzle=j["nozzle"])
-                   if why else e.message)
-            return HTTPException(e.status if 400 <= e.status < 500 else 502, msg)
-
-        uj = None
-        if j["send_status"] == "sent" and j["uckprint_job_id"] and (j["send_printer"] or pid) == pid:
-            try:
-                uj = st.uckprint.job(j["uckprint_job_id"])
-            except UckprintError as e:
-                if e.status != 404:
-                    raise refused(e)  # 404: uckprint lost it, upload again below
-        if uj is None:
-            enqueue_send(st, request, jid, pid, start=True)
-        elif uj.get("state") in ("held", "queued"):
-            try:
-                st.uckprint.patch_job(uj["id"], {"hold": False, "require_ready": True}, actor=actor)
-            except UckprintError as e:
-                raise refused(e)
-        elif uj.get("state") in ("completed", "failed", "cancelled"):
-            # that upload already printed (or failed): a new uckprint job from the stored file, no re-upload
-            try:
-                new = st.uckprint.reprint(uj["id"], {"hold": False, "require_ready": True}, actor=actor)
-            except UckprintError as e:
-                raise refused(e)
-            st.db.execute("UPDATE jobs SET uckprint_job_id=? WHERE id=?", (new["id"], jid))
-        else:
-            raise HTTPException(409, f"already {uj.get('state')} on {name}")
-        return {**job_view(st, jid), "status_url": f"/printers/{pid}"}
+            raise HTTPException(e.status if 400 <= e.status < 500 else 502,
+                                f"{name} won't start it: " + why.format(filament=j["filament"].upper(),
+                                                                       nozzle=j["nozzle"]) if why else e.message)
+        msg = f"Starting on {name}" if action == "print" else f"Added to {name}'s queue"
+        return {**job_view(st, jid), "action": action, "message": msg, "status_url": f"/printers/{pid}"}
 
     @app.get("/api/jobs/{jid}/print-status")
     def print_status(jid: int, request: Request):
-        """Where this job's print stands, in words: uploading, waiting (and why), printing, or how it ended."""
+        """Where this job's print stands, in words, and what its Print button does now (`action`)."""
         st = request.app.state
         j = raw_job(st, jid)
         pid = j["send_printer"] or j["printer"]
         name = st.printers.get(pid, {}).get("name", pid)
-        base = {"printer": pid, "printer_name": name, "status_url": f"/printers/{pid}"}
+        p = printer_snapshot(st, j["printer"])
+        out = {"printer": pid, "printer_name": name, "status_url": f"/printers/{pid}", "stage": "none",
+               "message": None, "printer_state": p and p.get("state")}
+        u = None
         if j["send_status"] in ("queued", "sending"):
-            return {**base, "stage": "uploading", "message": f"Uploading to {name}…"}
-        if j["send_status"] == "failed":
-            return {**base, "stage": "upload_failed", "message": f"Upload to {name} failed: {j['send_error']}"}
-        if j["send_status"] != "sent" or not j["uckprint_job_id"]:
-            return {**base, "stage": "none", "message": None}
+            out.update(stage="uploading", message=f"Uploading to {name}…")
+        elif j["send_status"] == "failed":
+            out.update(stage="upload_failed", message=f"Upload to {name} failed: {j['send_error']}")
+        elif j["send_status"] == "sent" and j["uckprint_job_id"]:
+            try:
+                u = st.uckprint.job(j["uckprint_job_id"])
+            except UckprintError as e:
+                last = st.db.one("SELECT outcome, end_reason FROM prints WHERE job_id=? ORDER BY id DESC LIMIT 1",
+                                 (jid,))
+                if e.status == 404 and last:  # uckprint forgot it: what the event log recorded
+                    out.update(stage=last["outcome"],
+                               message=print_message(last["outcome"], last["end_reason"], None, j, name))
+                elif e.status != 404:
+                    out.update(stage="unknown", message=f"Can't reach uckprint: {e.message}")
+        if u:
+            state = u.get("state") or "unknown"
+            prog = u.get("progress") or {}
+            if state == "failed" and not u.get("error"):
+                last = next((h for h in reversed(u.get("history") or []) if isinstance(h, dict) and h.get("reason")),
+                            None)
+                u["error"] = last and last["reason"]
+            reason = u.get("error") if state == "failed" else " · ".join(
+                x for x in (u.get("end_reason"), f"by {u['ended_by']}" if isinstance(u.get("ended_by"), str) else None)
+                if x)
+            out.update(stage=state, uckprint_job_id=u.get("id"),
+                       message=print_message(state, reason, u.get("blocked_reason"), j, name),
+                       blocked_reason=u.get("blocked_reason"), error=u.get("error"), end_reason=u.get("end_reason"),
+                       progress={"percent": prog.get("percent"), "time_left_s": prog.get("remaining_s"),
+                                 "layer": prog.get("layer")})
+        action, why = next_action(j, u if pid == j["printer"] else None, p, name)
+        return {**out, "action": action, "action_reason": why}
+
+    @app.get("/api/printers/{pid}/queue")
+    def printer_queue(pid: str, request: Request):
+        """uckprint's queue for this printer, first to start first, each linked to its uckslice job when it has one."""
+        st = request.app.state
+        if pid not in st.printers:
+            raise HTTPException(404, "unknown printer")
         try:
-            u = st.uckprint.job(j["uckprint_job_id"])
+            jobs = st.uckprint.jobs_on(pid, "queued")
         except UckprintError as e:
-            last = st.db.one("SELECT outcome, end_reason FROM prints WHERE job_id=? ORDER BY id DESC LIMIT 1", (jid,))
-            if e.status == 404 and last:  # uckprint forgot it: what the event log recorded
-                return {**base, "stage": last["outcome"], "message": print_message(last["outcome"], last["end_reason"],
-                                                                                     None, j, name)}
-            return {**base, "stage": "unknown", "message": f"Can't reach uckprint: {e.message}"}
-        state = u.get("state") or "unknown"
-        prog = u.get("progress") or {}
-        if state == "failed" and not u.get("error"):
-            last = next((h for h in reversed(u.get("history") or []) if isinstance(h, dict) and h.get("reason")), None)
-            u["error"] = last and last["reason"]
-        return {**base, "stage": state, "uckprint_job_id": u.get("id"),
-                "message": print_message(state, u.get("error") if state == "failed" else " · ".join(
-                    x for x in (u.get("end_reason"), f"by {u['ended_by']}" if isinstance(u.get("ended_by"), str)
-                                else None) if x), u.get("blocked_reason"), j, name),
-                "blocked_reason": u.get("blocked_reason"), "error": u.get("error"), "end_reason": u.get("end_reason"),
-                "progress": {"percent": prog.get("percent"), "time_left_s": prog.get("remaining_s"),
-                             "layer": prog.get("layer")}}
+            raise HTTPException(502, f"can't reach uckprint: {e.message}")
+        out = []
+        for u in sorted(jobs, key=lambda u: (u.get("position") or 0, u.get("created_at") or "")):
+            src, req = u.get("source") or {}, u.get("requirements") or {}
+            ref = src.get("ref") if src.get("system") == "uckslice" else None
+            mine = ref and ref.isdigit() and st.db.one("SELECT id, model_id FROM jobs WHERE id=?", (int(ref),))
+            out.append({"uckprint_job_id": u["id"], "name": u.get("name"), "filament": req.get("filament"),
+                        "nozzle": req.get("nozzle"), "tool": req.get("tool") or "fdm",
+                        "blocked_reason": u.get("blocked_reason"),
+                        "job_id": mine["id"] if mine else None, "model_id": mine["model_id"] if mine else None})
+        return out
+
+    @app.get("/api/prints/recent")
+    def recent_prints(request: Request, limit: int = 30):
+        """Past and current prints across printers, newest first, with what is needed to print them again."""
+        rows = request.app.state.db.all(
+            "SELECT p.id, p.job_id, p.model_id, p.printer, p.outcome, p.verdict, p.end_reason, p.started_at, "
+            "p.ended_at, j.model_name, j.filament, j.nozzle, j.status AS job_status FROM prints p "
+            "LEFT JOIN jobs j ON j.id = p.job_id ORDER BY COALESCE(p.ended_at, p.started_at, p.created_at) DESC "
+            "LIMIT ?", (max(1, min(limit, 200)),))
+        return [dict(r) for r in rows]
+
+    @app.delete("/api/printers/{pid}/queue/{ujid}", status_code=204)
+    def remove_from_queue(pid: str, ujid: str, request: Request):
+        st = request.app.state
+        try:
+            u = st.uckprint.job(ujid)
+            if u.get("printer") != pid or u.get("state") != "queued":
+                raise HTTPException(409, "that job is not waiting in this printer's queue")
+            st.uckprint.job_action(ujid, {"action": "cancel", "reason": "removed from the queue in uckslice"},
+                                   actor=identity.user_label(identity.request_user(request)))
+        except UckprintError as e:
+            raise HTTPException(e.status if 400 <= e.status < 500 else 502, e.message)
+
+    @app.post("/api/printers/{pid}/start-next", status_code=202)
+    def start_next(pid: str, body: PrintRequest, request: Request):
+        """The printer is idle with jobs waiting: the person confirms the bed is clear and the next job's filament and
+        nozzle are fitted; uckprint then starts it."""
+        st = request.app.state
+        q = printer_queue(pid, request)
+        p = printer_snapshot(st, pid)
+        name = st.printers[pid].get("name", pid)
+        if not (p and p.get("connection") == "connected" and p.get("state") == "idle"):
+            raise HTTPException(409, f"{name} is {(p or {}).get('state') or 'unreachable'}")
+        if not q:
+            raise HTTPException(409, f"nothing is waiting on {name}")
+        nxt = q[0]
+        if nxt["tool"] != "fdm":
+            raise HTTPException(409, "laser and CNC jobs are started from uckprint after focusing")
+        if not body.confirm:
+            raise HTTPException(422, "confirm that the bed is clear and the job's filament and nozzle are fitted")
+        try:
+            st.uckprint.set_readiness(pid, {"state": "ready", "filament": nxt["filament"], "nozzle": nxt["nozzle"]},
+                                      actor=identity.user_label(identity.request_user(request)))
+        except UckprintError as e:
+            raise HTTPException(e.status if 400 <= e.status < 500 else 502, e.message)
+        readiness.resolve_open(pid, st.db)
+        return {"started": nxt}
 
     @app.post("/api/printers/{pid}/job-action")
     def printer_job_action(pid: str, body: PrinterAction, request: Request):
@@ -444,6 +551,13 @@ def create_app(settings: Settings | None = None, engine: EngineAdapter | None = 
             raise HTTPException(409, "job is slicing; wait for it to finish")
         if j["send_status"] in ("queued", "sending"):
             raise HTTPException(409, "job is being uploaded; wait for it to finish")
+        if j["uckprint_job_id"]:  # waiting in a printer's queue: take it out there too
+            try:
+                if st.uckprint.job(j["uckprint_job_id"]).get("state") in ("queued", "held"):
+                    st.uckprint.job_action(j["uckprint_job_id"], {"action": "cancel",
+                                                                  "reason": "job deleted in uckslice"})
+            except UckprintError:
+                pass  # uckprint gone or forgot it: nothing to take out
         st.db.execute("DELETE FROM prints WHERE job_id=?", (jid,))  # its print records go with it
         st.db.execute("DELETE FROM jobs WHERE id=?", (jid,))  # a queued job is skipped by the worker
         shutil.rmtree(st.s.data_dir / "jobs" / str(jid), ignore_errors=True)

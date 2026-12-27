@@ -58,7 +58,7 @@
 	{#if error}<Callout intent="danger" title="Error">{error}</Callout>{/if}
 	{#if job}
 		<div class="job">
-			<JobPanel {job} {printers} onchange={load} ondeleted={() => goto('/jobs')} />
+			<JobPanel {job} {printers} onchange={load} ondeleted={() => goto('/queue')} />
 			{#if job.status === 'done'}
 				{#if gcode}
 					{#if laser}

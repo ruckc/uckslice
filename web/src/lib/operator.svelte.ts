@@ -73,7 +73,29 @@ export interface Firmware {
 	config_url: string;
 }
 
+/** One job waiting in a printer's queue (uckprint's order). job_id is null for jobs uckslice didn't send. */
+export interface QueueItem {
+	uckprint_job_id: string;
+	name: string | null;
+	filament: string | null;
+	nozzle: string | null;
+	tool: string;
+	blocked_reason: string | null;
+	job_id: number | null;
+	model_id: number | null;
+}
+
 export const operatorApi = {
+	queue: (id: string) => json<QueueItem[]>(`/api/printers/${id}/queue`),
+	removeFromQueue: (id: string, ujid: string) =>
+		json<void>(`/api/printers/${id}/queue/${ujid}`, { method: 'DELETE' }),
+	/** idle printer: the person confirmed bed clear and the next job's filament and nozzle; uckprint starts it */
+	startNext: (id: string) =>
+		json<{ started: QueueItem }>(`/api/printers/${id}/start-next`, {
+			method: 'POST',
+			headers: { 'content-type': 'application/json' },
+			body: JSON.stringify({ confirm: true })
+		}),
 	printers: () => json<PrinterInfo[]>('/api/printers'),
 	firmware: () => json<Firmware[]>('/api/firmware'),
 	filaments: async () => (await json<{ filaments: string[] }>('/api/profiles')).filaments,

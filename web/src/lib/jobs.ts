@@ -39,6 +39,27 @@ export interface PrintStatus {
 	blocked_reason?: string | null;
 	error?: string | null;
 	progress?: { percent: number | null; time_left_s: number | null; layer: number | null };
+	/** what Print does now: print (idle: confirm and start), queue (busy: add to its queue), none (see reason) */
+	action: 'print' | 'queue' | 'none';
+	action_reason: string | null;
+	printer_state: string | null;
+}
+
+/** GET /api/prints/recent: past and current prints, newest first. */
+export interface RecentPrint {
+	id: number;
+	job_id: number | null;
+	model_id: number | null;
+	printer: string;
+	outcome: string;
+	verdict: string | null;
+	end_reason: string | null;
+	started_at: string | null;
+	ended_at: string | null;
+	model_name: string | null;
+	filament: string | null;
+	nozzle: string | null;
+	job_status: string | null;
 }
 
 export const isSending = (j: Pick<ApiJob, 'send_status'>) =>
@@ -82,16 +103,20 @@ export const jobsApi = {
 				body: JSON.stringify({ printer })
 			})
 		).json(),
-	/** Print on the job's printer: the person confirmed bed clear, filament and nozzle; marks the printer ready and
-	 * starts the job (uploading it first if needed). Answers with the printer's status page. */
-	print: async (id: number | string): Promise<ApiJob & { status_url: string }> =>
+	/** Print (idle printer: `confirm` = bed clear, filament and nozzle fitted) or add to the printer's queue (busy). */
+	print: async (
+		id: number | string,
+		confirm = false
+	): Promise<ApiJob & { action: 'print' | 'queue'; message: string; status_url: string }> =>
 		(
 			await req(`/jobs/${id}/print`, {
 				method: 'POST',
 				headers: { 'content-type': 'application/json' },
-				body: JSON.stringify({ confirm: true })
+				body: JSON.stringify({ confirm })
 			})
 		).json(),
+	recentPrints: async (limit = 30): Promise<RecentPrint[]> =>
+		(await req(`/prints/recent?limit=${limit}`)).json(),
 	printers: async (): Promise<{ id: string; name: string; bed?: Bed }[]> =>
 		(await req('/printers')).json(),
 	/** The job's model as a mesh for the 3D view (STEP/AMF converted to STL). */
