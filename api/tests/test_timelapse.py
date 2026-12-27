@@ -85,3 +85,14 @@ def test_render_stores_video_and_frees_the_pi(client, uckprint, tmp_path):
     assert client.post(f"/api/prints/{pid}/timelapse").status_code == 409  # already rendered
     recent = client.get("/api/prints/recent").json()
     assert next(p for p in recent if p["id"] == pid)["timelapse"] == "ready"
+
+
+def test_frame_runs_before_the_deretract(tmp_path):
+    """No G92 after the layer change: the frame must come before the bare deretract, while still retracted."""
+    src, dst = tmp_path / "a.gcode", tmp_path / "b.gcode"
+    src.write_text(";LAYER_CHANGE\n;Z:0.4\n;HEIGHT:0.2\nG1 E-1 F2400\nG1 Z.4 F300\nG1 X20 Y20 F9000\n"
+                   "G1 E.8 F2100\nG1 X30 Y20 E.5\n")
+    assert timelapse.inject(src, dst) == 1
+    out = dst.read_text().splitlines()
+    assert out[out.index("TIMELAPSE_FRAME") + 1] == "G1 E.8 F2100"
+    assert out.index("G1 E-1 F2400") < out.index("TIMELAPSE_FRAME")
