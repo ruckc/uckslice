@@ -490,6 +490,13 @@ def test_queue_shows_jobs_uckslice_does_not_know(client, uckprint):
                             "requirements": {"filament": "petg", "nozzle": "0.4"}, "source": None}
     [q] = client.get("/api/printers/ender5/queue").json()
     assert q["name"] == "stray" and q["job_id"] is None
+    uckprint.jobs["j_h"] = {"id": "j_h", "printer": "ender5", "name": "held one", "state": "held", "position": 0,
+                            "requirements": {"filament": "pla", "nozzle": "0.4"}, "source": None}
+    q = client.get("/api/printers/ender5/queue").json()
+    assert [(x["name"], x["held"]) for x in q] == [("held one", True), ("stray", False)]
+    r = client.post("/api/printers/ender5/start-next", json={"confirm": True})
+    assert r.status_code == 202 and r.json()["started"]["name"] == "stray"  # held jobs are skipped
+    assert client.delete("/api/printers/ender5/queue/j_h").status_code == 204
 
 
 def test_delete_job_takes_it_out_of_the_printer_queue(client, uckprint):

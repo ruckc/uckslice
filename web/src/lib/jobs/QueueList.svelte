@@ -20,7 +20,7 @@
 	} = $props();
 
 	let busy = $state(false);
-	const next = $derived(items[0]);
+	const next = $derived(items.find((q) => !q.held)); // uckprint skips held jobs
 	const jobHref = (q: QueueItem) =>
 		q.job_id ? (q.model_id ? `/models/${q.model_id}/jobs/${q.job_id}` : `/jobs/${q.job_id}`) : null;
 
@@ -48,7 +48,9 @@
 					<small>
 						{q.tool === 'fdm'
 							? `${(q.filament ?? '').toUpperCase()} · ${q.nozzle} mm`
-							: q.tool}{q.job_id ? '' : ' · not from uckslice'}
+							: q.tool}{q.held ? ' · held, won’t start on its own' : ''}{q.job_id
+							? ''
+							: ' · not from uckslice'}
 					</small>
 				</span>
 				<ConfirmPopover

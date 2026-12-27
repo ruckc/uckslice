@@ -81,6 +81,8 @@ export interface QueueItem {
 	nozzle: string | null;
 	tool: string;
 	blocked_reason: string | null;
+	/** uploaded but held: never starts on its own */
+	held: boolean;
 	job_id: number | null;
 	model_id: number | null;
 }

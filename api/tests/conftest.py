@@ -205,7 +205,7 @@ class FakeUckprint:
         system = request.url.params.get("source_system")
         q = request.url.params
         jobs = [j for j in self.jobs.values() if (not system or (j.get("source") or {}).get("system") == system)
-                and (not q.get("printer") or j["printer"] == q["printer"]) and (not q.get("state") or j["state"] == q["state"])]
+                and (not q.get("printer") or j["printer"] == q["printer"]) and (not q.get("state") or j["state"] in q["state"].split(","))]
         return httpx.Response(200, json={"jobs": jobs, "next_cursor": None})
 
     def get_job(self, request, jid):

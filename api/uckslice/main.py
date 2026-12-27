@@ -428,7 +428,7 @@ def create_app(settings: Settings | None = None, engine: EngineAdapter | None = 
         if pid not in st.printers:
             raise HTTPException(404, "unknown printer")
         try:
-            jobs = st.uckprint.jobs_on(pid, "queued")
+            jobs = st.uckprint.jobs_on(pid, "held,queued")  # everything pending, as uckprint counts queue.length
         except UckprintError as e:
             raise HTTPException(502, f"can't reach uckprint: {e.message}")
         out = []
@@ -438,7 +438,7 @@ def create_app(settings: Settings | None = None, engine: EngineAdapter | None = 
             mine = ref and ref.isdigit() and st.db.one("SELECT id, model_id FROM jobs WHERE id=?", (int(ref),))
             out.append({"uckprint_job_id": u["id"], "name": u.get("name"), "filament": req.get("filament"),
                         "nozzle": req.get("nozzle"), "tool": req.get("tool") or "fdm",
-                        "blocked_reason": u.get("blocked_reason"),
+                        "blocked_reason": u.get("blocked_reason"), "held": u.get("state") == "held",
                         "job_id": mine["id"] if mine else None, "model_id": mine["model_id"] if mine else None})
         return out
 
@@ -457,7 +457,7 @@ def create_app(settings: Settings | None = None, engine: EngineAdapter | None = 
         st = request.app.state
         try:
             u = st.uckprint.job(ujid)
-            if u.get("printer") != pid or u.get("state") != "queued":
+            if u.get("printer") != pid or u.get("state") not in ("held", "queued"):
                 raise HTTPException(409, "that job is not waiting in this printer's queue")
             st.uckprint.job_action(ujid, {"action": "cancel", "reason": "removed from the queue in uckslice"},
                                    actor=identity.user_label(identity.request_user(request)))
@@ -476,7 +476,9 @@ def create_app(settings: Settings | None = None, engine: EngineAdapter | None = 
             raise HTTPException(409, f"{name} is {(p or {}).get('state') or 'unreachable'}")
         if not q:
             raise HTTPException(409, f"nothing is waiting on {name}")
-        nxt = q[0]
+        nxt = next((x for x in q if not x["held"]), None)  # uckprint skips held jobs
+        if nxt is None:
+            raise HTTPException(409, f"only held jobs are waiting on {name}")
         if nxt["tool"] != "fdm":
             raise HTTPException(409, "laser and CNC jobs are started from uckprint after focusing")
         if not body.confirm:
