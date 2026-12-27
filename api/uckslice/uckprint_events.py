@@ -5,6 +5,7 @@ and a capped backoff. The position survives restarts (app_state). On start and a
 for the ring buffer) it reconciles the print log from GET /jobs?source_system=uckslice&updated_since=..., so a print
 that ended while uckslice was down still gets its outcome. uckprint itself flips readiness to needs_reset when a print
 ends; this only tells people. UCKSLICE_UCKPRINT_EVENTS=0 disables it."""
+import collections
 import logging
 import threading
 import time
@@ -34,6 +35,10 @@ class UckprintWatcher:
         self._saved_at = 0.0
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._run, daemon=True)
+        self._console: dict[str, collections.deque] = {}  # printer -> (epoch, line), the last 200
+
+    def console_since(self, pid: str, since: float) -> list[dict]:
+        return [{"at": t, "line": ln} for t, ln in list(self._console.get(pid, ())) if t > since]
 
     # --- persisted position ---------------------------------------------------------------------
     def _get(self, key: str) -> str | None:
@@ -130,6 +135,11 @@ class UckprintWatcher:
                                       end_reason)
 
     def handle(self, ev: str, data: dict) -> None:
+        if ev == "printer.console":
+            line = data.get("line")
+            if data.get("printer") and isinstance(line, str):
+                self._console.setdefault(data["printer"], collections.deque(maxlen=200)).append((time.time(), line))
+            return
         if ev != "job.state":
             return
         try:

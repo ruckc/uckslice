@@ -3,6 +3,7 @@
 	import { page } from '$app/state';
 	import { onMount } from 'svelte';
 	import PrinterCard from '../../../lib/PrinterCard.svelte';
+	import PrinterControls from '../../../lib/PrinterControls.svelte';
 	import {
 		operatorApi,
 		poll,
@@ -49,14 +50,19 @@
 		<Callout intent="warning" title="Unknown printer">No printer named {id}.</Callout>
 	{/if}
 	{#if printer}
-		<div class="one">
+		<div class="two">
 			<PrinterCard {printer} {filaments} {requests} onchange={loadRequests} link={false} />
+			<PrinterControls {printer} />
 		</div>
 	{/if}
 </Page>
 
 <style>
-	.one {
-		max-width: 56rem;
+	/* the camera (in the card) beside the controls on wide screens */
+	.two {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(min(100%, 26rem), 1fr));
+		gap: 1rem;
+		align-items: start;
 	}
 </style>

@@ -144,6 +144,9 @@ class FakeUckprint:
         self.stream_requests: list[httpx.Request] = []
         self.current = {}  # printer id -> uckprint job id printing now
         self.reprints: list = []
+        self.controls: list = []
+        self.gcodes: list = []
+        self.queue_ops: list = []
         self.pstate: dict[str, str] = {}  # printer id -> state (default idle)
         self.fail_patch = None  # a response PATCH /jobs/{id} returns instead
         self.actions: list[tuple[str, dict]] = []
@@ -251,6 +254,21 @@ class FakeUckprint:
             r.update(state="needs_reset", reason=f"job {nid} started")
         return httpx.Response(201, json=self.jobs[nid])
 
+    def printer_action(self, request, pid):
+        b = json.loads(request.content)
+        self.controls.append((pid, b))
+        if b["action"] in ("home", "move", "extrude", "motors_off") and self.pstate.get(pid) in ("printing", "paused"):
+            return self.problem(409, "printer_busy", f"{pid} is printing")
+        return httpx.Response(202, json={"accepted": True})
+
+    def gcode(self, request, pid):
+        self.gcodes.append((pid, json.loads(request.content)))
+        return httpx.Response(202, json={"accepted": True})
+
+    def queue_op(self, request, pid, op):
+        self.queue_ops.append((pid, op))
+        return httpx.Response(202, json={"paused": op == "pause"})
+
     def job_action(self, request, jid):
         if jid not in self.jobs:
             return self.problem(404, "not_found", jid)
@@ -264,6 +282,9 @@ class FakeUckprint:
         b = UCKPRINT
         router.post(url__regex=rf"^{b}/jobs/(?P<jid>[^/]+)/actions$").mock(side_effect=self.job_action)
         router.post(url__regex=rf"^{b}/jobs/(?P<jid>[^/]+)/reprint$").mock(side_effect=self.reprint)
+        router.post(url__regex=rf"^{b}/printers/(?P<pid>[^/]+)/actions$").mock(side_effect=self.printer_action)
+        router.post(url__regex=rf"^{b}/printers/(?P<pid>[^/]+)/gcode$").mock(side_effect=self.gcode)
+        router.post(url__regex=rf"^{b}/printers/(?P<pid>[^/]+)/queue/(?P<op>pause|resume)$").mock(side_effect=self.queue_op)
         router.get(url__regex=rf"^{b}/printers/(?P<pid>[^/]+)$").mock(side_effect=self.printer)
         router.get(url__regex=rf"^{b}/printers/(?P<pid>[^/]+)/readiness$").mock(side_effect=self.get_readiness)
         router.put(url__regex=rf"^{b}/printers/(?P<pid>[^/]+)/readiness$").mock(side_effect=self.put_readiness)

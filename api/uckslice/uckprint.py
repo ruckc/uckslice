@@ -156,6 +156,16 @@ class Uckprint:
         """A new job from an ended one's stored file (no re-upload)."""
         return self._json("POST", f"/jobs/{job_id}/reprint", json=body, actor=actor)
 
+    def printer_action(self, pid: str, body: dict, actor: str | None = None) -> dict:
+        """home, move, extrude, fan, motors_off, set_temperature, cooldown, emergency_stop, connect (202: queued)."""
+        return self._json("POST", f"/printers/{pid}/actions", json=body, actor=actor)
+
+    def send_gcode(self, pid: str, body: dict, actor: str | None = None) -> dict:
+        return self._json("POST", f"/printers/{pid}/gcode", json=body, actor=actor)
+
+    def queue_op(self, pid: str, op: str, actor: str | None = None) -> dict:
+        return self._json("POST", f"/printers/{pid}/queue/{op}", actor=actor)
+
     def job_action(self, job_id: str, body: dict, actor: str | None = None) -> dict:
         return self._json("POST", f"/jobs/{job_id}/actions", json=body, actor=actor)
 

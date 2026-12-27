@@ -21,6 +21,7 @@ from .send_queue import SendError, SendQueue
 from .mcp import mount_mcp
 from .printer_status import router as status_router
 from .uckprint import Uckprint, UckprintError
+from . import controls
 from .uckprint_events import UckprintWatcher
 from .profile_editor import EditorError, ProfileEditor
 from .profiles import ProfileStore
@@ -135,6 +136,7 @@ def create_app(settings: Settings | None = None, engine: EngineAdapter | None = 
     app.include_router(settings_router)  # /api/settings/*  (#22)
     app.include_router(derived_router)  # /api/derived-profiles/*  (#23)
     app.include_router(status_router)  # /api/printers/{id}/status  (#25)
+    app.include_router(controls.router)  # /api/printers/{id}/control, /gcode, /console, /queue/pause|resume
     app.include_router(catalog.router)  # /api/models, /api/folders, /api/tags, /api/prints
     app.include_router(camera.router)  # /api/cameras/* (relayed from uckprint)
     app.include_router(firmware.router)  # /api/firmware/* (relayed from uckprint)

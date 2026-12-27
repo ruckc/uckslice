@@ -87,7 +87,41 @@ export interface QueueItem {
 	model_id: number | null;
 }
 
+export interface ControlInfo {
+	nozzle_max_c: number;
+	bed_max_c: number;
+	extrude_min_c: number;
+	presets: { filament: string; nozzle: number; bed: number }[];
+}
+export type ControlAction =
+	| { action: 'home'; axes: ('x' | 'y' | 'z')[] }
+	| { action: 'set_temperature'; heater: 'tool0' | 'bed'; target: number }
+	| { action: 'cooldown' | 'emergency_stop' | 'connect' | 'motors_off' }
+	| { action: 'move'; x?: number; y?: number; z?: number; speed_mm_s?: number }
+	| { action: 'extrude'; length_mm: number; speed_mm_s?: number }
+	| { action: 'fan'; speed: number };
+const post = <T>(url: string, body?: unknown) =>
+	json<T>(url, {
+		method: 'POST',
+		headers: { 'content-type': 'application/json' },
+		body: body === undefined ? undefined : JSON.stringify(body)
+	});
+
 export const operatorApi = {
+	controls: (id: string) => json<ControlInfo>(`/api/printers/${id}/controls`),
+	/** relayed to uckprint; 202 = queued to the printer. `at` is when, for reading the printer's replies after it */
+	control: (id: string, body: ControlAction) =>
+		post<{ accepted: boolean; at: number }>(`/api/printers/${id}/control`, body),
+	gcode: (id: string, lines: string[], whilePrinting = false) =>
+		post<{ accepted: boolean; at: number }>(`/api/printers/${id}/gcode`, {
+			lines,
+			while_printing: whilePrinting
+		}),
+	console: (id: string, since: number) =>
+		json<{ lines: { at: number; line: string }[]; now: number }>(
+			`/api/printers/${id}/console?since=${since}`
+		),
+	queueOp: (id: string, op: 'pause' | 'resume') => post<unknown>(`/api/printers/${id}/queue/${op}`),
 	queue: (id: string) => json<QueueItem[]>(`/api/printers/${id}/queue`),
 	removeFromQueue: (id: string, ujid: string) =>
 		json<void>(`/api/printers/${id}/queue/${ujid}`, { method: 'DELETE' }),
