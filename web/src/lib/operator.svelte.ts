@@ -90,13 +90,15 @@ export interface QueueItem {
 export interface ControlInfo {
 	nozzle_max_c: number;
 	bed_max_c: number;
+	/** the hotend's longest safe plain retract (Ender 5 Microswiss NG: 1.5 mm) */
+	retract_max_mm: number;
 	extrude_min_c: number;
 	presets: { filament: string; nozzle: number; bed: number }[];
 }
 export type ControlAction =
 	| { action: 'home'; axes: ('x' | 'y' | 'z')[] }
 	| { action: 'set_temperature'; heater: 'tool0' | 'bed'; target: number }
-	| { action: 'cooldown' | 'emergency_stop' | 'connect' | 'motors_off' }
+	| { action: 'cooldown' | 'emergency_stop' | 'connect' | 'motors_off' | 'unload' }
 	| { action: 'move'; x?: number; y?: number; z?: number; speed_mm_s?: number }
 	| { action: 'extrude'; length_mm: number; speed_mm_s?: number }
 	| { action: 'fan'; speed: number };

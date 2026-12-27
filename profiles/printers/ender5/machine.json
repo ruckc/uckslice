@@ -5,6 +5,8 @@
     "nozzle_max_c": 275,
     "_nozzle_max_note": "= extruder max_temp in uckprint printer.cfg (raised from 260 on 2026-12-27)",
     "bed_max_c": 110,
+    "retract_max_mm": 1.5,
+    "_retract_note": "Microswiss NG all-metal hotend: longer slow retracts pull molten plastic into the cold zone; = max_retract in validate.py",
     "enclosure": "none/partial (see README)"
   },
   "_source": "Klipper (uckprint ender5-skr-mini-e3-v3, SKR Mini E3 v3). Until the CR Touch is mounted Z homes on the stock Z switch; NOT tuned yet.",

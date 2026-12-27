@@ -67,6 +67,7 @@
 	const fdm = $derived(toolhead === 'fdm' || toolhead == null);
 	const t = (k: string) => live?.temperatures[k];
 	const hotEnough = $derived((t('tool0')?.actual ?? 0) >= (info?.extrude_min_c ?? 170));
+	const retractMax = $derived(info?.retract_max_mm ?? 1.5);
 	const queuePaused = $derived(!!live?.queue.paused);
 	const fmt = (v: number | null | undefined) => (v == null ? '–' : `${v.toFixed(0)}°C`);
 
@@ -382,6 +383,7 @@
 					>
 						Extrude
 					</Button>
+					<!-- a plain retract is capped: long slow retracts jam an all-metal hotend -->
 					<Button
 						size="sm"
 						variant="tonal"
@@ -389,11 +391,27 @@
 						disabled={!canMove || !hotEnough}
 						disabledReason={hotEnough ? undefined : `Nozzle below ${info?.extrude_min_c ?? 170}°C`}
 						onclick={() =>
-							send(`Retract ${length} mm`, { action: 'extrude', length_mm: -Number(length) })}
+							send(`Retract ${retractMax} mm`, { action: 'extrude', length_mm: -retractMax })}
 					>
-						Retract
+						Retract {retractMax} mm
+					</Button>
+					<Button
+						size="sm"
+						variant="tonal"
+						icon="upload"
+						disabled={!canMove || !hotEnough}
+						disabledReason={hotEnough
+							? undefined
+							: `Heat the nozzle to at least ${info?.extrude_min_c ?? 170}°C`}
+						onclick={() => send('Unload filament', { action: 'unload' })}
+					>
+						Unload filament
 					</Button>
 				</div>
+				<p class="muted small">
+					Unload pushes 10 mm to form a clean tip, then pulls 80 mm out fast; release the extruder
+					lever and pull the rest by hand.
+				</p>
 			</section>
 
 			<section aria-label="Fan">

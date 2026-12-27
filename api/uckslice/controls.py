@@ -17,6 +17,10 @@ from .uckprint import UckprintError
 router = APIRouter(tags=["printers"])
 NOZZLE_MARGIN_C = 15  # as profiles/validate.py
 EXTRUDE_MIN_C = 170   # Klipper min_extrude_temp on the Ender 5; uckprint refuses colder extrusion anyway
+# Unload filament: a short push to form a clean tip, then one fast pull out of the hotend. A fast pull clears the
+# melt zone in one go; slow long retracts are what jam an all-metal hotend, so plain Retract is capped instead.
+UNLOAD = [{"action": "extrude", "length_mm": 10, "speed_mm_s": 5},
+          {"action": "extrude", "length_mm": -80, "speed_mm_s": 40}]
 
 
 class Home(BaseModel):
@@ -31,7 +35,7 @@ class SetTemp(BaseModel):
 
 
 class Simple(BaseModel):
-    action: Literal["cooldown", "emergency_stop", "connect", "motors_off"]
+    action: Literal["cooldown", "emergency_stop", "connect", "motors_off", "unload"]
 
 
 class Move(BaseModel):
@@ -62,13 +66,14 @@ class Gcode(BaseModel):
 
 
 def limits(st, pid: str) -> dict:
-    """{nozzle_max_c, bed_max_c} for control targets, from the printer's profile `_limits`."""
+    """{nozzle_max_c, bed_max_c, retract_max_mm} for controls, from the printer's profile `_limits`."""
     try:
         lim = json.loads((st.s.profiles_dir / "printers" / pid / "machine.json").read_text()).get("_limits") or {}
     except (OSError, ValueError):
         lim = {}
     noz = lim.get("nozzle_max_c")
-    return {"nozzle_max_c": (noz - NOZZLE_MARGIN_C) if noz else 250, "bed_max_c": lim.get("bed_max_c") or 100}
+    return {"nozzle_max_c": (noz - NOZZLE_MARGIN_C) if noz else 250, "bed_max_c": lim.get("bed_max_c") or 100,
+            "retract_max_mm": lim.get("retract_max_mm") or 1.5}
 
 
 def _known(st, pid: str):
@@ -115,9 +120,13 @@ def control(pid: str, body: Control, request: Request):
             raise HTTPException(422, f"{body.target:g} °C is above this printer's limit of {cap:g} °C")
     if isinstance(body, Move) and not (body.x or body.y or body.z):
         raise HTTPException(422, "move at least one axis")
-    payload = body.model_dump(exclude_none=True)
+    if isinstance(body, Extrude) and -body.length_mm > (cap := limits(st, pid)["retract_max_mm"]):
+        raise HTTPException(422, f"retract at most {cap:g} mm on this hotend; use Unload filament to take it out")
+    actor = identity.user_label(identity.request_user(request))
     at = time.time()
-    _relay(lambda: st.uckprint.printer_action(pid, payload, actor=identity.user_label(identity.request_user(request))))
+    steps = UNLOAD if body.action == "unload" else [body.model_dump(exclude_none=True)]
+    for step in steps:
+        _relay(lambda: st.uckprint.printer_action(pid, step, actor=actor))
     return {"accepted": True, "at": at}
 
 

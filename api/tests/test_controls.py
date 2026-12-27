@@ -11,8 +11,8 @@ def test_limits_from_profile(tmp_path):
     d.mkdir(parents=True)
     (d / "machine.json").write_text(json.dumps({"_limits": {"nozzle_max_c": 275, "bed_max_c": 110}}))
     st = SimpleNamespace(s=SimpleNamespace(profiles_dir=tmp_path))
-    assert limits(st, "ender5") == {"nozzle_max_c": 260, "bed_max_c": 110}  # firmware max - 15 margin
-    assert limits(st, "a350") == {"nozzle_max_c": 250, "bed_max_c": 100}  # no profile: conservative
+    assert limits(st, "ender5") == {"nozzle_max_c": 260, "bed_max_c": 110, "retract_max_mm": 1.5}  # max - 15 margin
+    assert limits(st, "a350") == {"nozzle_max_c": 250, "bed_max_c": 100, "retract_max_mm": 1.5}  # no profile
 
 
 def test_control_info_caps_and_presets(client):
@@ -24,7 +24,7 @@ def test_control_info_caps_and_presets(client):
 
 def test_controls_relay_and_validate(client, uckprint):
     ok = [{"action": "home", "axes": ["x", "y"]}, {"action": "set_temperature", "heater": "tool0", "target": 210},
-          {"action": "cooldown"}, {"action": "move", "z": 0.1, "speed_mm_s": 5}, {"action": "extrude", "length_mm": -2},
+          {"action": "cooldown"}, {"action": "move", "z": 0.1, "speed_mm_s": 5}, {"action": "extrude", "length_mm": -1.5},
           {"action": "fan", "speed": 0.5}, {"action": "motors_off"}, {"action": "emergency_stop"},
           {"action": "connect"}]
     for b in ok:
@@ -33,6 +33,7 @@ def test_controls_relay_and_validate(client, uckprint):
     assert uckprint.controls[3][1] == {"action": "move", "x": 0, "y": 0, "z": 0.1, "speed_mm_s": 5}
     bad = [{"action": "set_temperature", "heater": "tool0", "target": 255},  # over the cap
            {"action": "move"}, {"action": "fan", "speed": 2}, {"action": "extrude", "length_mm": 500},
+           {"action": "extrude", "length_mm": -2},  # over the hotend's retract cap
            {"action": "jump"}, {"action": "home", "axes": ["e"]}]
     for b in bad:
         assert client.post("/api/printers/ender5/control", json=b).status_code == 422, b
@@ -64,3 +65,9 @@ def test_queue_pause_resume(client, uckprint):
     assert client.post("/api/printers/ender5/queue/resume").status_code == 202
     assert uckprint.queue_ops == [("ender5", "pause"), ("ender5", "resume")]
     assert client.post("/api/printers/ender5/queue/explode").status_code == 422
+
+
+def test_unload_is_a_tip_push_then_one_fast_pull(client, uckprint):
+    assert client.post("/api/printers/ender5/control", json={"action": "unload"}).status_code == 202
+    assert [c[1] for c in uckprint.controls] == [{"action": "extrude", "length_mm": 10, "speed_mm_s": 5},
+                                                 {"action": "extrude", "length_mm": -80, "speed_mm_s": 40}]

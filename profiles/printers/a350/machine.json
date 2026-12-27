@@ -4,6 +4,7 @@
   "_limits": {
     "nozzle_max_c": 275,
     "bed_max_c": 80,
+    "retract_max_mm": 2.0,
     "enclosure": "optional official enclosure"
   },
   "_source": "Community PrusaSlicer bundle (forum.snapmaker.com thread 20338 post 4, 2021); bed 320x350 there, Z 330 there vs 325 requested. UNVERIFIED limits: nozzle 275 / bed 80 are from memory of Snapmaker specs, confirm.",

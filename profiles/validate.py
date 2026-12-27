@@ -131,6 +131,8 @@ def check_combo(printer, nozzle, fil, brick):
         err(f"{tag}: printable_area exceeds {r['bed']}")
     if fnum(m["printable_height"]) > r["height"]:
         err(f"{tag}: printable_height exceeds {r['height']}")
+    if lim.get("retract_max_mm") not in (None, r["max_retract"]):
+        err(f"{tag}: _limits.retract_max_mm {lim.get('retract_max_mm')} != {r['max_retract']}")
     if fnum(m["retraction_length"][0]) > r["max_retract"]:
         err(f"{tag}: retraction_length > {r['max_retract']}")
     if r["max_accel"]:
