@@ -1,7 +1,8 @@
 <script lang="ts">
-	import { Alert, Badge, Button, Spinner } from '@ruckc/truss-ui';
+	import { Callout, Badge, Button, Spinner } from '@ruckc/truss-ui';
 	import JobActions from '../jobs/JobActions.svelte';
 	import JobLog from '../jobs/JobLog.svelte';
+	import PrintStatus from '../jobs/PrintStatus.svelte';
 	import { isActive, type ApiJob } from '../jobs';
 	import { BENCH_NAMES } from '../benchmarks';
 	import { fmtDuration, type LaserRun } from '../laser';
@@ -66,7 +67,7 @@
 		<p class="progress"><Spinner size={16} label="Slicing" /> Slicing ({job.status})…</p>
 	{/if}
 	{#if job.status === 'failed' && job.error}
-		<Alert intent="danger" title="Slicing failed">{job.error}</Alert>
+		<Callout intent="danger" title="Slicing failed">{job.error}</Callout>
 	{/if}
 	{#if laserRun}
 		<p class="muted">
@@ -99,15 +100,15 @@
 			<p class="muted">After printing, record the best part under Details → Prints (“Best”).</p>
 		</div>
 	{/if}
-	{#if job.send_status === 'failed' && job.send_error}
-		<Alert intent="danger" title="Upload to printer failed">{job.send_error}</Alert>
+	{#if job.status === 'done'}
+		<PrintStatus {job} />
 	{:else if job.send_status === 'queued' || job.send_status === 'sending'}
 		<p class="progress"><Spinner size={16} label="Uploading" /> Uploading to the printer…</p>
 	{/if}
 	<JobActions {job} {printers} view={false} {onchange} {ondeleted} />
 	<p class="muted">
 		Print asks you to confirm the bed is clear and the filament and nozzle are right, then starts it
-		and shows the printer.
+		and shows its progress here, or why it stopped.
 	</p>
 	<details>
 		<summary>Slicer log</summary>

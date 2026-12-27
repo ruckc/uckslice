@@ -361,3 +361,33 @@ def test_printer_job_actions(client, uckprint):
     assert uckprint.actions[-1][1]["reason"] == "cancelled in uckslice"
     assert client.post("/api/printers/ender5/job-action", json={"action": "explode"}).status_code == 422
     assert client.post("/api/printers/nope/job-action", json={"action": "pause"}).status_code == 404
+
+
+def test_print_status_explains(client, uckprint):
+    jid = make_job(client)
+    wait_done(client, jid)
+    assert client.get(f"/api/jobs/{jid}/print-status").json()["stage"] == "none"
+    client.post(f"/api/jobs/{jid}/send")
+    wait_sent(client, jid)
+    [job] = uckprint.jobs.values()
+    s = client.get(f"/api/jobs/{jid}/print-status").json()
+    assert s["stage"] == "held" and s["status_url"] == "/printers/ender5"
+    job.update(state="queued", blocked_reason="filament_mismatch")
+    s = client.get(f"/api/jobs/{jid}/print-status").json()
+    assert s["stage"] == "queued" and "doesn't match this job (PLA)" in s["message"]
+    job.update(state="printing", blocked_reason=None, progress={"percent": 42.0, "remaining_s": 900})
+    s = client.get(f"/api/jobs/{jid}/print-status").json()
+    assert s["progress"]["percent"] == 42.0 and s["message"].startswith("Printing on")
+    job.update(state="failed", error="MCU 'mcu' shutdown: Timer too close")
+    s = client.get(f"/api/jobs/{jid}/print-status").json()
+    assert s["stage"] == "failed" and "Timer too close" in s["message"]
+
+
+def test_print_status_upload_failed(client, uckprint):
+    uckprint.fail_submit = uckprint.problem(422, "validation", "bad file")
+    jid = make_job(client)
+    wait_done(client, jid)
+    client.post(f"/api/jobs/{jid}/send")
+    wait_sent(client, jid)
+    s = client.get(f"/api/jobs/{jid}/print-status").json()
+    assert s["stage"] == "upload_failed" and "bad file" in s["message"]

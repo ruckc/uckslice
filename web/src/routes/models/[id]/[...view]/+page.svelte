@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import { Alert, Breadcrumbs, Button, EmptyState, Page, Tabs } from '@ruckc/truss-ui';
+	import { Callout, Breadcrumbs, Button, EmptyState, Page, Tabs } from '@ruckc/truss-ui';
 	import { api, type Printer } from '../../../../lib/api';
 	import { catalogApi, fmtBytes, type ModelDetail } from '../../../../lib/catalog';
 	import { isActive, jobsApi, type ApiJob } from '../../../../lib/jobs';
@@ -149,7 +149,7 @@
 			{/snippet}
 		</EmptyState>
 	{:else}
-		{#if error}<Alert intent="danger" title="Error">{error}</Alert>{/if}
+		{#if error}<Callout intent="danger" title="Error">{error}</Callout>{/if}
 		<Breadcrumbs items={crumbs} />
 		<Tabs
 			{tabs}

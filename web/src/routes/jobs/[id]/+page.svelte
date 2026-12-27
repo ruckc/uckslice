@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import { Alert, Page, Spinner } from '@ruckc/truss-ui';
+	import { Callout, Page, Spinner } from '@ruckc/truss-ui';
 	import GcodeViewer from '../../../lib/gcode/GcodeViewer.svelte';
 	import LaserPathView from '../../../lib/LaserPathView.svelte';
 	import JobPanel from '../../../lib/model/JobPanel.svelte';
@@ -55,7 +55,7 @@
 </script>
 
 <Page title={job ? `Job ${job.id}: ${job.model_name}` : `Job ${id}`}>
-	{#if error}<Alert intent="danger" title="Error">{error}</Alert>{/if}
+	{#if error}<Callout intent="danger" title="Error">{error}</Callout>{/if}
 	{#if job}
 		<div class="job">
 			<JobPanel {job} {printers} onchange={load} ondeleted={() => goto('/jobs')} />

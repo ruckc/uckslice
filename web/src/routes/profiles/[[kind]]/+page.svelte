@@ -2,7 +2,6 @@
 	import { goto, beforeNavigate } from '$app/navigation';
 	import { page } from '$app/state';
 	import {
-		Alert,
 		Badge,
 		Button,
 		Callout,
@@ -413,7 +412,9 @@
 </script>
 
 <Page title="Profiles" subtitle="Printer, filament and process settings, as in OrcaSlicer">
-	{#if loadError}<Alert intent="danger" title="Could not load the profiles">{loadError}</Alert>{/if}
+	{#if loadError}<Callout intent="danger" title="Could not load the profiles">
+			{loadError}
+		</Callout>{/if}
 	<Tabs
 		{tabs}
 		value={kind}

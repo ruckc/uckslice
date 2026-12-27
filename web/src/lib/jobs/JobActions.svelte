@@ -35,10 +35,11 @@
 	async function print() {
 		busy = true;
 		try {
-			const r = await jobsApi.print(job.id);
-			toasts.success(`Printing on ${printerName}`);
+			await jobsApi.print(job.id);
+			toasts.success(`Sent to ${printerName}; its progress shows on the job`);
 			onchange?.();
-			await goto(r.status_url);
+			// in a list, open the job, where the print's progress (or why it stopped) is shown
+			if (view) await goto(viewHref);
 		} catch (e) {
 			toasts.danger(`Print on ${printerName} failed: ${e instanceof Error ? e.message : e}`);
 		} finally {
@@ -121,16 +122,29 @@
 			onconfirm={print}
 		>
 			{#snippet trigger(props)}
-				<Button
-					size="sm"
-					intent="primary"
-					icon="print"
-					disabled={!ready || busy || sending}
-					disabledReason={sending ? 'Upload in progress' : 'G-code is not ready'}
-					{...props}
-				>
-					Print on {printerName}
-				</Button>
+				<!-- in a list the printer has its own column: icon only, its name is the tooltip -->
+				{#if view}
+					<Button
+						size="sm"
+						intent="primary"
+						icon="print"
+						aria-label={`Print on ${printerName}`}
+						disabled={!ready || busy || sending}
+						disabledReason={sending ? 'Upload in progress' : 'G-code is not ready'}
+						{...props}
+					/>
+				{:else}
+					<Button
+						size="sm"
+						intent="primary"
+						icon="print"
+						disabled={!ready || busy || sending}
+						disabledReason={sending ? 'Upload in progress' : 'G-code is not ready'}
+						{...props}
+					>
+						Print on {printerName}
+					</Button>
+				{/if}
 			{/snippet}
 		</ConfirmPopover>
 	{/if}

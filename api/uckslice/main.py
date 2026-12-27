@@ -51,6 +51,40 @@ class PrinterAction(BaseModel):
     action: str  # pause | resume | cancel (the printer's current job)
 
 
+BLOCKED = {  # uckprint's blocked_reason for a queued job that is not starting yet
+    "needs_reset": "the printer isn't marked ready (bed clear, filament and nozzle)",
+    "filament_mismatch": "the loaded filament doesn't match this job ({filament})",
+    "nozzle_mismatch": "the fitted nozzle doesn't match this job ({nozzle} mm)",
+    "printer_busy": "the printer is busy with another job",
+    "printer_offline": "the printer is offline",
+    "queue_paused": "the printer's queue is paused",
+}
+
+
+def print_message(state: str, reason: str | None, blocked: str | None, j: dict, name: str) -> str:
+    """One sentence for the person: what the print is doing, and why when it isn't."""
+    if state in ("queued", "held"):
+        if state == "held":
+            return f"Uploaded to {name}; waiting to be started."
+        why = BLOCKED.get(blocked or "", (blocked or "").replace("_", " ")).format(
+            filament=(j.get("filament") or "").upper(), nozzle=j.get("nozzle"))
+        return f"Waiting on {name}: {why}." if why else f"Queued on {name}; starting…"
+    if state == "starting":
+        return f"Starting on {name}…"
+    if state in ("printing", "pausing"):
+        return f"Printing on {name}."
+    if state == "paused":
+        return f"Paused on {name}."
+    if state == "completed":
+        return f"Finished on {name}."
+    again = " Fix the cause, then mark the printer ready again before the next print."
+    if state == "failed":
+        return (f"Failed on {name}: {reason}." if reason else f"Failed on {name}; uckprint gave no reason.") + again
+    if state == "cancelled":
+        return f"Cancelled on {name}{f': {reason}' if reason else ''}." + again
+    return f"{name}: {state}"
+
+
 def create_app(settings: Settings | None = None, engine: EngineAdapter | None = None,
                auth_config: auth.AuthConfig | None = None) -> FastAPI:
     s = settings or Settings.from_env()
@@ -290,6 +324,38 @@ def create_app(settings: Settings | None = None, engine: EngineAdapter | None = 
         else:
             enqueue_send(st, request, jid, pid, start=True)
         return {**job_view(st, jid), "status_url": f"/printers/{pid}"}
+
+    @app.get("/api/jobs/{jid}/print-status")
+    def print_status(jid: int, request: Request):
+        """Where this job's print stands, in words: uploading, waiting (and why), printing, or how it ended."""
+        st = request.app.state
+        j = raw_job(st, jid)
+        pid = j["send_printer"] or j["printer"]
+        name = st.printers.get(pid, {}).get("name", pid)
+        base = {"printer": pid, "printer_name": name, "status_url": f"/printers/{pid}"}
+        if j["send_status"] in ("queued", "sending"):
+            return {**base, "stage": "uploading", "message": f"Uploading to {name}…"}
+        if j["send_status"] == "failed":
+            return {**base, "stage": "upload_failed", "message": f"Upload to {name} failed: {j['send_error']}"}
+        if j["send_status"] != "sent" or not j["uckprint_job_id"]:
+            return {**base, "stage": "none", "message": None}
+        try:
+            u = st.uckprint.job(j["uckprint_job_id"])
+        except UckprintError as e:
+            last = st.db.one("SELECT outcome, end_reason FROM prints WHERE job_id=? ORDER BY id DESC LIMIT 1", (jid,))
+            if e.status == 404 and last:  # uckprint forgot it: what the event log recorded
+                return {**base, "stage": last["outcome"], "message": print_message(last["outcome"], last["end_reason"],
+                                                                                     None, j, name)}
+            return {**base, "stage": "unknown", "message": f"Can't reach uckprint: {e.message}"}
+        state = u.get("state") or "unknown"
+        prog = u.get("progress") or {}
+        return {**base, "stage": state, "uckprint_job_id": u.get("id"),
+                "message": print_message(state, u.get("error") if state == "failed" else " · ".join(
+                    x for x in (u.get("end_reason"), f"by {u['ended_by']}" if isinstance(u.get("ended_by"), str)
+                                else None) if x), u.get("blocked_reason"), j, name),
+                "blocked_reason": u.get("blocked_reason"), "error": u.get("error"), "end_reason": u.get("end_reason"),
+                "progress": {"percent": prog.get("percent"), "time_left_s": prog.get("remaining_s"),
+                             "layer": prog.get("layer")}}
 
     @app.post("/api/printers/{pid}/job-action")
     def printer_job_action(pid: str, body: PrinterAction, request: Request):

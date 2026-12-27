@@ -44,7 +44,7 @@ Nothing is print-verified yet, including 0.4.
 G-code flavor `klipper` (uckprint's `ender5-skr-mini-e3-v3` build). Values from the Marlin firmware comment on issue #4 (provisional, not tuned): bed 230x225x300 (stock 220x220),
 accel 500 everywhere (cap), max speed `{500,500,5,65}`, jerk 8/8/0.3/5, junction deviation off, retraction 1.0 mm (hard max 1.5),
 hotend max 275 C, bed max 125 C. `printable_area` carries a 5 mm margin on every side (5..225 x 5..220) until the probe offset is measured.
-Start gcode: bed heat/wait, `G28`, nozzle heat, purge line. No CR Touch is mounted yet, so Z homes on the stock Z switch
+Start gcode: bed heat starts, `G28` (first, so a homing fault shows in seconds), bed wait, nozzle heat, purge line. No CR Touch is mounted yet, so Z homes on the stock Z switch
 and there is no mesh; add `BED_MESH_CALIBRATE` after `G28` once the probe is on and its offset is measured. **Linear advance K is not set**:
 no `M900`, `enable_pressure_advance = 0` (validator enforces this).
 **TODO(issue #4):** mount the CR Touch and measure its offset (uckprint's printer.cfg `[bltouch]`), then add the mesh and revisit

@@ -29,6 +29,18 @@ export type ApiJob = {
 export type JobLog = { id: number; status: JobStatus; error: string | null; log: string };
 
 export const ACTIVE: JobStatus[] = ['queued', 'slicing'];
+/** GET /api/jobs/{id}/print-status: the print in words (uckprint's state, blocked reason or error). */
+export interface PrintStatus {
+	stage: string; // none | uploading | upload_failed | held | queued | starting | printing | paused | completed | failed | cancelled | unknown
+	message: string | null;
+	printer: string;
+	printer_name: string;
+	status_url: string;
+	blocked_reason?: string | null;
+	error?: string | null;
+	progress?: { percent: number | null; time_left_s: number | null; layer: number | null };
+}
+
 export const isSending = (j: Pick<ApiJob, 'send_status'>) =>
 	j.send_status === 'queued' || j.send_status === 'sending';
 /** True while the job is slicing or its G-code is being uploaded: the UI keeps polling. */
@@ -56,6 +68,8 @@ export const jobsApi = {
 	log: async (id: number | string): Promise<JobLog> => (await req(`/jobs/${id}/log`)).json(),
 	gcode: async (id: number | string): Promise<string> => (await req(`/jobs/${id}/gcode`)).text(),
 	gcodeUrl: (id: number | string) => `/api/jobs/${id}/gcode`,
+	printStatus: async (id: number | string): Promise<PrintStatus> =>
+		(await req(`/jobs/${id}/print-status`)).json(),
 	async remove(id: number | string): Promise<void> {
 		await req(`/jobs/${id}`, { method: 'DELETE' });
 	},
