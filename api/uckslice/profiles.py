@@ -89,7 +89,13 @@ class ProfileStore:
     def listing(self) -> dict:
         c = self._composer()
         if c:
-            return {"printers": list(c.PRINTERS), "nozzles": list(c.NOZZLES), "filaments": list(c.FILAMENTS)}
+            info = []
+            for f in c.FILAMENTS:  # display names and notes for the pickers (meta keys of the fragment)
+                d = c.load("filaments", f"{f}.json") or {}
+                info.append({"id": f, "label": d.get("_label") or f.upper(), "notes": d.get("_notes"),
+                             "abrasive": bool(d.get("_abrasive"))})
+            return {"printers": list(c.PRINTERS), "nozzles": list(c.NOZZLES), "filaments": list(c.FILAMENTS),
+                    "filament_info": info}
         return {
             "printers": self._ids("printer"),
             "nozzles": sorted({i.split("__")[-1] for i in self._ids("nozzle")}),

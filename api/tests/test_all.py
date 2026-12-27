@@ -518,3 +518,28 @@ def test_recent_prints(client, uckprint):
                (jid, "ender5", "failed", "uckprint"))
     [p] = client.get("/api/prints/recent").json()
     assert p["job_id"] == jid and p["outcome"] == "failed" and p["filament"] == "pla" and p["job_status"] == "done"
+
+
+def test_new_material_created_listed_sliced_and_deleted(editor_client):
+    base = editor_client.get("/api/profiles/fragments/filaments/pla").json()["content"]
+    info = {f["id"]: f for f in editor_client.get("/api/profiles").json()["filament_info"]}
+    assert info["pla-plus"]["label"] == "PLA+" and info["pla-cf"]["abrasive"] and not info["pla"]["abrasive"]
+    url = "/api/profiles/fragments/filaments/my-pla"
+    assert editor_client.get(url).status_code == 404
+    bad = editor_client.put(url, json={"content": {**base, "type": "process"}})
+    assert bad.status_code in (404, 422)
+    hot = editor_client.put(url, json={"content": {**base, "nozzle_temperature": ["300"]}})
+    assert hot.status_code == 422  # validated like any material: over the Ender 5's limit
+    r = editor_client.put(url, json={"content": {**base, "_label": "My PLA", "nozzle_temperature": ["205"]}})
+    assert r.status_code == 200 and r.json()["custom"] is True
+    listing = editor_client.get("/api/profiles").json()
+    assert "my-pla" in listing["filaments"]
+    assert {f["id"]: f["label"] for f in listing["filament_info"]}["my-pla"] == "My PLA"
+    frags = {f["id"]: f for f in editor_client.get("/api/profiles/fragments").json()}
+    assert frags["filaments/my-pla"]["custom"] is True and frags["filaments/pla"]["custom"] is False
+    v = editor_client.post("/api/profiles/validate-compose?printer=ender5&nozzle=0.4&filament=my-pla").json()
+    assert v["ok"] and v["filament"]["nozzle_temperature"] == ["205"]
+    assert editor_client.delete(url).json() == {"id": "filaments/my-pla", "deleted": True}
+    assert "my-pla" not in editor_client.get("/api/profiles").json()["filaments"]
+    assert editor_client.put("/api/profiles/fragments/process/new", json={"content": base}).status_code in (400, 404)
+    assert editor_client.put("/api/profiles/fragments/nozzles/0.5/process", json={"content": base}).status_code == 404

@@ -1,5 +1,6 @@
 {
   "type": "filament",
+  "_label": "ASA",
   "_status": "untuned",
   "_notes": "ENCLOSURE REQUIRED (as ABS) but warps a bit less; UV-stable. Ventilate fumes.",
   "filament_type": [

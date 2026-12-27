@@ -1,5 +1,6 @@
 {
   "type": "filament",
+  "_label": "PLA",
   "_status": "untuned",
   "_notes": "Baseline; temps from Orca fdm_filament_pla. Flow/PA untuned.",
   "filament_type": [

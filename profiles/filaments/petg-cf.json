@@ -1,0 +1,79 @@
+{
+  "type": "filament",
+  "_label": "PETG-CF",
+  "_status": "untuned",
+  "_notes": "PETG-CF (carbon fibre): stiff, matte, less stringy than PETG. ABRASIVE: needs a hardened steel nozzle; it wears a brass nozzle out within a spool. Baseline; flow/PA untuned.",
+  "filament_type": [
+    "PETG-CF"
+  ],
+  "filament_density": [
+    "1.3"
+  ],
+  "filament_flow_ratio": [
+    "0.95"
+  ],
+  "nozzle_temperature": [
+    "245"
+  ],
+  "nozzle_temperature_initial_layer": [
+    "250"
+  ],
+  "nozzle_temperature_range_low": [
+    "235"
+  ],
+  "nozzle_temperature_range_high": [
+    "260"
+  ],
+  "fan_min_speed": [
+    "30"
+  ],
+  "fan_max_speed": [
+    "50"
+  ],
+  "overhang_fan_speed": [
+    "100"
+  ],
+  "overhang_fan_threshold": [
+    "25%"
+  ],
+  "close_fan_the_first_x_layers": [
+    "3"
+  ],
+  "fan_cooling_layer_time": [
+    "30"
+  ],
+  "slow_down_layer_time": [
+    "8"
+  ],
+  "filament_max_volumetric_speed": [
+    "10"
+  ],
+  "temperature_vitrification": [
+    "75"
+  ],
+  "cool_plate_temp": [
+    "75"
+  ],
+  "eng_plate_temp": [
+    "75"
+  ],
+  "hot_plate_temp": [
+    "75"
+  ],
+  "textured_plate_temp": [
+    "75"
+  ],
+  "cool_plate_temp_initial_layer": [
+    "75"
+  ],
+  "eng_plate_temp_initial_layer": [
+    "75"
+  ],
+  "hot_plate_temp_initial_layer": [
+    "75"
+  ],
+  "textured_plate_temp_initial_layer": [
+    "75"
+  ],
+  "_abrasive": true
+}

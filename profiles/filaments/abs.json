@@ -1,5 +1,6 @@
 {
   "type": "filament",
+  "_label": "ABS",
   "_status": "untuned",
   "_notes": "ENCLOSURE REQUIRED: draft-free chamber, no fan on first layers, wide brim. Ender 5 is open-ish: expect warping/cracking without an enclosure. Ventilate fumes.",
   "filament_type": [

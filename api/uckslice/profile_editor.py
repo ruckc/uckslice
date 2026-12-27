@@ -97,11 +97,16 @@ class ProfileEditor:
 
     # --- ids / io -------------------------------------------------------------------------
     def ids(self) -> list[str]:
-        return _fragment_files(self.base)
+        """Baked-in fragments plus materials (filaments) created here, which exist only in the override tree."""
+        return sorted(set(_fragment_files(self.base)) | set(self.custom_ids()))
 
-    def _known(self, frag_id: str) -> str:
+    def custom_ids(self) -> list[str]:
+        return [i for i in _fragment_files(self.override) if i.startswith("filaments/")
+                and not (self.base / f"{i}.json").exists()]
+
+    def _known(self, frag_id: str, create: bool = False) -> str:
         _check_id(frag_id)
-        if frag_id not in self.ids():
+        if frag_id not in self.ids() and not (create and frag_id.count("/") == 1 and frag_id.startswith("filaments/")):
             raise EditorError(f"unknown fragment {frag_id!r}", 404)
         return frag_id
 
@@ -109,14 +114,21 @@ class ProfileEditor:
         return json.loads(path.read_text())
 
     def list(self) -> list[dict]:
-        return [{"id": i, "kind": i.split("/")[0], "modified": (self.override / f"{i}.json").exists()} for i in self.ids()]
+        custom = set(self.custom_ids())
+        return [{"id": i, "kind": i.split("/")[0], "custom": i in custom,
+                 "modified": i not in custom and (self.override / f"{i}.json").exists()} for i in self.ids()]
 
     def get(self, frag_id: str) -> dict:
         self._known(frag_id)
-        default = self._read(self.base / f"{frag_id}.json")
         op = self.override / f"{frag_id}.json"
+        base = self.base / f"{frag_id}.json"
+        if not base.exists():  # a material created here: no baked-in default, deleting it removes it
+            content = self._read(op)
+            return {"id": frag_id, "content": content, "default": None, "modified": False, "custom": True}
+        default = self._read(base)
         modified = op.exists()
-        return {"id": frag_id, "content": self._read(op) if modified else default, "default": default, "modified": modified}
+        return {"id": frag_id, "content": self._read(op) if modified else default, "default": default,
+                "modified": modified, "custom": False}
 
     # --- validation -----------------------------------------------------------------------
     def _validate(self, extra: dict[str, dict], combo: tuple | None = None) -> dict:
@@ -169,8 +181,11 @@ class ProfileEditor:
 
     # --- writes ---------------------------------------------------------------------------
     def put(self, frag_id: str, content) -> dict:
-        self._known(frag_id)
+        """Save an edit, or create a new material (a new filaments/<id>)."""
+        self._known(frag_id, create=True)
         self._require_object(content)
+        if frag_id not in self.ids() and content.get("type") != "filament":
+            raise EditorError("a new material must be a filament fragment (\"type\": \"filament\")", 422)
         r = self._validate({frag_id: content})
         if r["errors"]:
             raise EditorError("validation failed", 422, r["errors"])
@@ -182,6 +197,8 @@ class ProfileEditor:
         return {**self.get(frag_id), "warnings": r["warnings"]}
 
     def revert(self, frag_id: str) -> dict:
+        """Undo edits to a baked-in fragment, or delete a material created here."""
         self._known(frag_id)
+        custom = frag_id in self.custom_ids()
         (self.override / f"{frag_id}.json").unlink(missing_ok=True)
-        return self.get(frag_id)
+        return {"id": frag_id, "deleted": True} if custom else self.get(frag_id)

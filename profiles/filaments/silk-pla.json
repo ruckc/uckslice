@@ -1,0 +1,82 @@
+{
+  "type": "filament",
+  "_label": "Silk PLA",
+  "_status": "untuned",
+  "_notes": "Silk PLA: hotter and slower for the shine; slow outer walls. Baseline; flow/PA untuned.",
+  "filament_type": [
+    "PLA"
+  ],
+  "filament_density": [
+    "1.24"
+  ],
+  "filament_flow_ratio": [
+    "1"
+  ],
+  "nozzle_temperature": [
+    "220"
+  ],
+  "nozzle_temperature_initial_layer": [
+    "225"
+  ],
+  "nozzle_temperature_range_low": [
+    "205"
+  ],
+  "nozzle_temperature_range_high": [
+    "235"
+  ],
+  "fan_min_speed": [
+    "100"
+  ],
+  "fan_max_speed": [
+    "100"
+  ],
+  "overhang_fan_speed": [
+    "100"
+  ],
+  "overhang_fan_threshold": [
+    "50%"
+  ],
+  "close_fan_the_first_x_layers": [
+    "1"
+  ],
+  "fan_cooling_layer_time": [
+    "100"
+  ],
+  "slow_down_layer_time": [
+    "4"
+  ],
+  "filament_max_volumetric_speed": [
+    "8"
+  ],
+  "temperature_vitrification": [
+    "55"
+  ],
+  "cool_plate_temp": [
+    "60"
+  ],
+  "eng_plate_temp": [
+    "60"
+  ],
+  "hot_plate_temp": [
+    "60"
+  ],
+  "textured_plate_temp": [
+    "60"
+  ],
+  "cool_plate_temp_initial_layer": [
+    "60"
+  ],
+  "eng_plate_temp_initial_layer": [
+    "60"
+  ],
+  "hot_plate_temp_initial_layer": [
+    "60"
+  ],
+  "textured_plate_temp_initial_layer": [
+    "60"
+  ],
+  "_process": {
+    "_note": "slower outer walls keep the silk shine",
+    "outer_wall_speed": "30"
+  }
+}

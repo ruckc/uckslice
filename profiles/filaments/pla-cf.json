@@ -1,0 +1,79 @@
+{
+  "type": "filament",
+  "_label": "PLA-CF",
+  "_status": "untuned",
+  "_notes": "PLA-CF (carbon fibre): stiff, matte. ABRASIVE: needs a hardened steel nozzle; it wears a brass nozzle out within a spool. Baseline; flow/PA untuned.",
+  "filament_type": [
+    "PLA-CF"
+  ],
+  "filament_density": [
+    "1.29"
+  ],
+  "filament_flow_ratio": [
+    "0.96"
+  ],
+  "nozzle_temperature": [
+    "220"
+  ],
+  "nozzle_temperature_initial_layer": [
+    "225"
+  ],
+  "nozzle_temperature_range_low": [
+    "200"
+  ],
+  "nozzle_temperature_range_high": [
+    "240"
+  ],
+  "fan_min_speed": [
+    "100"
+  ],
+  "fan_max_speed": [
+    "100"
+  ],
+  "overhang_fan_speed": [
+    "100"
+  ],
+  "overhang_fan_threshold": [
+    "50%"
+  ],
+  "close_fan_the_first_x_layers": [
+    "1"
+  ],
+  "fan_cooling_layer_time": [
+    "100"
+  ],
+  "slow_down_layer_time": [
+    "4"
+  ],
+  "filament_max_volumetric_speed": [
+    "10"
+  ],
+  "temperature_vitrification": [
+    "55"
+  ],
+  "cool_plate_temp": [
+    "60"
+  ],
+  "eng_plate_temp": [
+    "60"
+  ],
+  "hot_plate_temp": [
+    "60"
+  ],
+  "textured_plate_temp": [
+    "60"
+  ],
+  "cool_plate_temp_initial_layer": [
+    "60"
+  ],
+  "eng_plate_temp_initial_layer": [
+    "60"
+  ],
+  "hot_plate_temp_initial_layer": [
+    "60"
+  ],
+  "textured_plate_temp_initial_layer": [
+    "60"
+  ],
+  "_abrasive": true
+}

@@ -129,7 +129,24 @@
 
 	const printerOptions = $derived(printers.map((p) => ({ value: p.id, label: p.name })));
 	const nozzleOptions = [0.2, 0.4, 0.6, 0.8].map((n) => ({ value: n, label: `${n} mm` }));
-	const filamentOptions = ['PLA', 'PETG', 'ABS', 'ASA'].map((f) => ({ value: f, label: f }));
+	// the materials list (Profiles → Filament, editable): values are profile ids in upper case, as before
+	let filamentInfo = $state<
+		{ id: string; label: string; notes: string | null; abrasive: boolean }[]
+	>([]);
+	$effect(() => {
+		fetch('/api/profiles')
+			.then((r) => (r.ok ? r.json() : {}) as Promise<{ filament_info?: typeof filamentInfo }>)
+			.then((l) => (filamentInfo = l.filament_info ?? []))
+			.catch(() => {});
+	});
+	const filamentOptions = $derived(
+		filamentInfo.length
+			? filamentInfo.map((f) => ({ value: f.id.toUpperCase(), label: f.label }))
+			: ['PLA', 'PETG', 'ABS', 'ASA'].map((f) => ({ value: f, label: f }))
+	);
+	const pickedFilament = $derived(
+		filamentInfo.find((f) => f.id.toUpperCase() === filament) ?? null
+	);
 	const sections = $derived.by(() => {
 		const { start, end, step } = params;
 		if (start == null || end == null || !step) return null;
@@ -189,6 +206,9 @@
 		<Select label="Printer" options={printerOptions} bind:value={printer} />
 		<Select label="Nozzle" options={nozzleOptions} bind:value={nozzle} />
 		<Select label="Filament" options={filamentOptions} bind:value={filament} />
+		{#if pickedFilament?.abrasive}
+			<Callout intent="warning">{pickedFilament.notes}</Callout>
+		{/if}
 		{#if model.benchmark}
 			<Callout intent="primary" title={`Calibration: ${bench?.name ?? model.benchmark}`}>
 				{bench?.summary ?? ''} Slicing generates the model for these settings and applies the sweep;

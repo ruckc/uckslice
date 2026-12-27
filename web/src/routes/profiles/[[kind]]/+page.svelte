@@ -51,6 +51,15 @@
 
 	let printers = $state<{ id: string; name: string; nozzles?: (string | number)[] }[]>([]);
 	let fragmentIds = $state<string[]>([]);
+	// materials created here (no baked-in default; deleting removes them) and every material's name and notes
+	let customIds = $state<string[]>([]);
+	let filamentInfo = $state<
+		Record<string, { label: string; notes: string | null; abrasive: boolean }>
+	>({});
+	const filamentLabel = (id: string) => filamentInfo[id]?.label ?? id.toUpperCase();
+	let creatingMaterial = $state(false);
+	let deletingMaterial = $state(false);
+	let materialName = $state('');
 	let printer = $state<string | null>(null);
 	let nozzle = $state<string | null>('0.4');
 	let filament = $state<string | null>('pla');
@@ -83,12 +92,28 @@
 
 	async function loadAll() {
 		try {
-			const [ps, fr] = await Promise.all([
+			const [ps, fr, listing] = await Promise.all([
 				fetch('/api/printers').then((r) => (r.ok ? r.json() : [])),
-				profileApi.fragments()
+				profileApi.fragments(),
+				fetch('/api/profiles')
+					.then((r) => (r.ok ? r.json() : {}))
+					.catch(() => ({})) as Promise<{
+					filament_info?: { id: string; label: string; notes: string | null; abrasive: boolean }[];
+				}>
 			]);
 			printers = ps;
 			fragmentIds = fr.map((f) => f.id);
+			customIds = fr.filter((f) => (f as { custom?: boolean }).custom).map((f) => f.id);
+			filamentInfo = Object.fromEntries(
+				(
+					(listing.filament_info ?? []) as {
+						id: string;
+						label: string;
+						notes: string | null;
+						abrasive: boolean;
+					}[]
+				).map((f) => [f.id, f])
+			);
 			printer ??= ps[0]?.id ?? 'ender5';
 			loadError = '';
 		} catch (e) {
@@ -386,6 +411,73 @@
 			fail(e);
 		}
 	}
+	/** a new material starts as a copy of the one selected; its id comes from the name */
+	const materialId = $derived(
+		materialName
+			.trim()
+			.toLowerCase()
+			.replace(/\+/g, '-plus')
+			.replace(/[^a-z0-9]+/g, '-')
+			.replace(/^-+|-+$/g, '')
+	);
+	async function createMaterial() {
+		const id = materialId;
+		if (!id || !filament) return;
+		if (filaments.includes(id)) return toasts.danger(`A material called ${id} already exists`);
+		busy = true;
+		try {
+			const from = (await profileApi.fragment(`filaments/${filament}`)).content;
+			const r = await profileApi.save(`filaments/${id}`, {
+				...from,
+				_label: materialName.trim(),
+				_status: 'untuned',
+				_notes: `Copied from ${filamentLabel(filament)}; adjust temperatures, fan and speed for this material.`
+			});
+			if (!r.ok) return toasts.danger(r.errors.join('; '));
+			creatingMaterial = false;
+			await loadAll();
+			filament = id;
+			toasts.success(`Added ${materialName.trim()}`);
+		} catch (e) {
+			fail(e);
+		} finally {
+			busy = false;
+		}
+	}
+	async function deleteMaterial() {
+		if (!filament) return;
+		const name = filamentLabel(filament);
+		try {
+			await profileApi.revert(`filaments/${filament}`);
+			deletingMaterial = false;
+			filament = 'pla';
+			await loadAll();
+			toasts.success(`Deleted ${name}`);
+		} catch (e) {
+			fail(e);
+		}
+	}
+	const isCustom = $derived(!!filament && customIds.includes(`filaments/${filament}`));
+	const materialItems = $derived<MenuEntry[]>([
+		{
+			label: 'New material…',
+			icon: 'plus',
+			onselect: () => {
+				materialName = '';
+				creatingMaterial = true;
+			}
+		},
+		{ divider: true },
+		{
+			label: 'Delete material…',
+			icon: 'trash',
+			danger: true,
+			disabled: !isCustom,
+			tooltip: isCustom ? undefined : 'Built-in materials can be edited but not deleted',
+			onselect: () => (deletingMaterial = true)
+		}
+	]);
+
 	const profileItems = $derived<MenuEntry[]>([
 		{
 			label: 'Rename…',
@@ -453,9 +545,16 @@
 		{#if kind === 'filament'}
 			<Select
 				label="Filament"
-				options={filaments.map((f) => ({ value: f, label: f.toUpperCase() }))}
+				options={filaments.map((f) => ({ value: f, label: filamentLabel(f) }))}
 				bind:value={filament}
 				disabled={lockedPickers}
+			/>
+			<MenuButton
+				label="Material actions"
+				icon="more"
+				iconOnly
+				variant="minimal"
+				items={materialItems}
 			/>
 		{/if}
 		{#if current}
@@ -478,6 +577,11 @@
 			<Badge intent="warning" title={status}>Not yet proven on a print</Badge>
 		{/if}
 	</div>
+	{#if kind === 'filament' && filament && filamentInfo[filament]?.notes}
+		<Callout intent={filamentInfo[filament].abrasive ? 'warning' : 'neutral'}>
+			{filamentInfo[filament].notes}
+		</Callout>
+	{/if}
 	{#if lockedPickers}
 		<p class="note">Save or discard your changes to switch presets.</p>
 	{/if}
@@ -553,6 +657,25 @@
 	{/if}
 </Page>
 
+<Dialog bind:open={creatingMaterial} title="New material" size="sm">
+	<p>Starts as a copy of {filament ? filamentLabel(filament) : 'the selected material'}.</p>
+	<Input label="Name" placeholder="e.g. Overture PLA+" bind:value={materialName} />
+	{#snippet footer()}
+		<Button variant="tonal" onclick={() => (creatingMaterial = false)}>Cancel</Button>
+		<Button intent="primary" icon="plus" onclick={createMaterial} disabled={!materialId || busy}>
+			Add
+		</Button>
+	{/snippet}
+</Dialog>
+<Dialog bind:open={deletingMaterial} title="Delete material" size="sm">
+	<p>
+		Delete {filament ? filamentLabel(filament) : ''}? Jobs already sliced with it keep their G-code.
+	</p>
+	{#snippet footer()}
+		<Button variant="tonal" onclick={() => (deletingMaterial = false)}>Cancel</Button>
+		<Button intent="danger" icon="trash" onclick={deleteMaterial}>Delete</Button>
+	{/snippet}
+</Dialog>
 <Dialog bind:open={renaming} title="Rename profile" size="sm">
 	<Input label="Name" bind:value={newName} />
 	{#snippet footer()}

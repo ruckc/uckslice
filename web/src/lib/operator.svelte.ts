@@ -116,6 +116,10 @@ const post = <T>(url: string, body?: unknown) =>
 		body: body === undefined ? undefined : JSON.stringify(body)
 	});
 
+/** material display names (PLA+, Silk PLA...), filled by operatorApi.filaments() */
+export const filamentLabels = $state<Record<string, string>>({});
+export const filamentLabel = (id: string) => filamentLabels[id] ?? id.toUpperCase();
+
 export const operatorApi = {
 	controls: (id: string) => json<ControlInfo>(`/api/printers/${id}/controls`),
 	/** relayed to uckprint; 202 = queued to the printer. `at` is when, for reading the printer's replies after it */
@@ -143,7 +147,13 @@ export const operatorApi = {
 		}),
 	printers: () => json<PrinterInfo[]>('/api/printers'),
 	firmware: () => json<Firmware[]>('/api/firmware'),
-	filaments: async () => (await json<{ filaments: string[] }>('/api/profiles')).filaments,
+	filaments: async () => {
+		const l = await json<{ filaments: string[]; filament_info?: { id: string; label: string }[] }>(
+			'/api/profiles'
+		);
+		for (const f of l.filament_info ?? []) filamentLabels[f.id] = f.label;
+		return l.filaments;
+	},
 	status: (id: string) => json<PrinterStatus>(`/api/printers/${id}/status`),
 	/** pause, resume or cancel what the printer is printing now */
 	jobAction: (id: string, action: 'pause' | 'resume' | 'cancel') =>

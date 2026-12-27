@@ -14,6 +14,7 @@
 	import CameraView from './CameraView.svelte';
 	import QueueList from './jobs/QueueList.svelte';
 	import {
+		filamentLabel,
 		operatorApi,
 		poll,
 		type OperatorRequest,
@@ -307,7 +308,7 @@
 				<Checkbox label="Bed is clear" bind:checked={clear} />
 				<Select
 					label="Filament loaded"
-					options={filaments.map((f) => ({ value: f, label: f.toUpperCase() }))}
+					options={filaments.map((f) => ({ value: f, label: filamentLabel(f) }))}
 					bind:value={filament}
 				/>
 				<Select

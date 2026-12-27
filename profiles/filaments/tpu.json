@@ -1,0 +1,98 @@
+{
+  "type": "filament",
+  "_label": "TPU",
+  "_status": "untuned",
+  "_notes": "TPU 95A (flexible). Slow, little retraction; direct drive (Microswiss NG) handles it. Dry the spool if it strings. Baseline; flow untuned.",
+  "filament_type": [
+    "TPU"
+  ],
+  "filament_density": [
+    "1.21"
+  ],
+  "filament_flow_ratio": [
+    "1"
+  ],
+  "nozzle_temperature": [
+    "225"
+  ],
+  "nozzle_temperature_initial_layer": [
+    "230"
+  ],
+  "nozzle_temperature_range_low": [
+    "210"
+  ],
+  "nozzle_temperature_range_high": [
+    "240"
+  ],
+  "fan_min_speed": [
+    "40"
+  ],
+  "fan_max_speed": [
+    "80"
+  ],
+  "overhang_fan_speed": [
+    "100"
+  ],
+  "overhang_fan_threshold": [
+    "50%"
+  ],
+  "close_fan_the_first_x_layers": [
+    "1"
+  ],
+  "fan_cooling_layer_time": [
+    "100"
+  ],
+  "slow_down_layer_time": [
+    "8"
+  ],
+  "filament_max_volumetric_speed": [
+    "3.5"
+  ],
+  "temperature_vitrification": [
+    "35"
+  ],
+  "cool_plate_temp": [
+    "45"
+  ],
+  "eng_plate_temp": [
+    "45"
+  ],
+  "hot_plate_temp": [
+    "45"
+  ],
+  "textured_plate_temp": [
+    "45"
+  ],
+  "cool_plate_temp_initial_layer": [
+    "45"
+  ],
+  "eng_plate_temp_initial_layer": [
+    "45"
+  ],
+  "hot_plate_temp_initial_layer": [
+    "45"
+  ],
+  "textured_plate_temp_initial_layer": [
+    "45"
+  ],
+  "filament_retraction_length": [
+    "0.6"
+  ],
+  "filament_retraction_speed": [
+    "25"
+  ],
+  "filament_deretraction_speed": [
+    "25"
+  ],
+  "_process": {
+    "_note": "flexible filament buckles if pushed fast",
+    "outer_wall_speed": "20",
+    "inner_wall_speed": "25",
+    "sparse_infill_speed": "30",
+    "internal_solid_infill_speed": "25",
+    "top_surface_speed": "20",
+    "initial_layer_speed": "15",
+    "initial_layer_infill_speed": "15",
+    "gap_infill_speed": "20"
+  }
+}

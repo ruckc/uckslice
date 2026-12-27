@@ -1,5 +1,6 @@
 {
   "type": "filament",
+  "_label": "PETG",
   "_status": "untuned",
   "_notes": "Baseline; strings easily - keep fan moderate; retraction use printer default (1.0 mm). Flow 0.95 is a typical start, untuned.",
   "filament_type": [
