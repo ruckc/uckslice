@@ -92,7 +92,8 @@
 	}
 	/** failed or cancelled attempts (and manual entries) can be removed from the log */
 	const deletable = (p: Print) =>
-		p.source === 'manual' || p.outcome === 'failed' || p.outcome === 'cancelled';
+		p.source === 'manual' ||
+		((p.outcome === 'failed' || p.outcome === 'cancelled') && p.verdict !== 'success');
 	async function removePrint(p: Print) {
 		try {
 			await catalogApi.deletePrint(p.id);

@@ -713,9 +713,10 @@ def r_judge_print(pid: int, body: PrintPatch, request: Request):
 @router.delete("/api/prints/{pid}", status_code=204)
 def r_delete_print(pid: int, request: Request):
     db = request.app.state.db
-    if not db.execute("DELETE FROM prints WHERE id=? AND (source='manual' OR outcome IN ('failed','cancelled'))",
+    if not db.execute("DELETE FROM prints WHERE id=? AND (source='manual' OR (outcome IN ('failed','cancelled') "
+                      "AND verdict IS DISTINCT FROM 'success'))",
                       (pid,)):
-        raise HTTPException(409, "only failed, cancelled or manually logged prints can be deleted")
+        raise HTTPException(409, "only failed or cancelled prints (not judged a success) and manual entries can be deleted")
 
 
 @router.get("/api/jobs/{jid}/settings")

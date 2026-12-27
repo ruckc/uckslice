@@ -158,7 +158,7 @@ def test_status_and_readiness_gate(app, uckprint):
     out = call(app, "start_print", printer="ender5", job_id=jid, confirm=True)
     assert out["started"] and out["uckprint_job_id"] == "j_1" and uckprint.jobs["j_1"]["state"] == "printing"
     assert c.get("/api/printers/ender5/readiness").json()["state"] == "needs_reset"
-    with pytest.raises(ToolError, match="needs_reset"):
+    with pytest.raises(ToolError, match="the job is printing"):  # uckprint: only held/queued jobs change
         call(app, "start_print", printer="ender5", job_id=jid, confirm=True)
     # the uckprint job vanished (e.g. cancelled and purged) -> tell the model to send again
     uckprint.jobs.clear()
