@@ -45,6 +45,8 @@ export interface PrintStatus {
 	printer_state: string | null;
 	/** the printer can record a layer timelapse (camera + TIMELAPSE_FRAME macro) */
 	timelapse_supported?: boolean;
+	/** the global setting: every print where supported records a timelapse */
+	timelapse_always?: boolean;
 }
 
 /** GET /api/prints/recent: past and current prints, newest first. */
@@ -111,13 +113,23 @@ export const jobsApi = {
 	print: async (
 		id: number | string,
 		confirm = false,
-		timelapse = false
+		timelapse?: boolean
 	): Promise<ApiJob & { action: 'print' | 'queue'; message: string; status_url: string }> =>
 		(
 			await req(`/jobs/${id}/print`, {
 				method: 'POST',
 				headers: { 'content-type': 'application/json' },
-				body: JSON.stringify({ confirm, timelapse })
+				body: JSON.stringify(timelapse === undefined ? { confirm } : { confirm, timelapse })
+			})
+		).json(),
+	timelapseSetting: async (): Promise<{ always: boolean }> =>
+		(await req('/settings/timelapse')).json(),
+	setTimelapseSetting: async (always: boolean): Promise<{ always: boolean }> =>
+		(
+			await req('/settings/timelapse', {
+				method: 'PUT',
+				headers: { 'content-type': 'application/json' },
+				body: JSON.stringify({ always })
 			})
 		).json(),
 	timelapseUrl: (printId: number) => `/api/prints/${printId}/timelapse.mp4`,

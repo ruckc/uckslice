@@ -238,6 +238,7 @@ def status_view(pid: str, p: dict) -> dict:
         # the camera light: shown only when the firmware has one; {on, brightness, color}
         "light_supported": ((p.get("firmware") or {}).get("capabilities") or {}).get("light") is True,
         "light": p.get("light"),
+        "timelapse_supported": ((p.get("firmware") or {}).get("capabilities") or {}).get("timelapse_macro") is True,
     }
 
 

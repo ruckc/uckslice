@@ -45,11 +45,31 @@ def test_plain_print_has_no_frames(client, uckprint, monkeypatch, tmp_path):
     g.write_text(LAYERS)
     monkeypatch.setenv("FAKE_ORCA_GCODE", str(g))
     uckprint.timelapse_macro = True
+    assert client.get("/api/settings/timelapse").json() == {"always": True}  # on by default
+    assert client.put("/api/settings/timelapse", json={"always": False}).json() == {"always": False}
     jid = make_job(client)
     wait_done(client, jid)
+    assert client.get(f"/api/jobs/{jid}/print-status").json()["timelapse_always"] is False
     assert client.post(f"/api/jobs/{jid}/print", json={"confirm": True}).status_code == 202
     wait_sent(client, jid)
     assert b"TIMELAPSE_FRAME" not in uckprint.uploads[-1].content
+
+
+def test_global_setting_records_every_print_where_supported(client, uckprint, monkeypatch, tmp_path):
+    g = tmp_path / "layers.gcode"
+    g.write_text(LAYERS)
+    monkeypatch.setenv("FAKE_ORCA_GCODE", str(g))
+    jid = make_job(client)
+    wait_done(client, jid)
+    assert client.post(f"/api/jobs/{jid}/print", json={"confirm": True}).status_code == 202  # no macro: plain
+    wait_sent(client, jid)
+    assert b"TIMELAPSE_FRAME" not in uckprint.uploads[-1].content
+    uckprint.timelapse_macro = True
+    jid2 = make_job(client)
+    wait_done(client, jid2)
+    assert client.post(f"/api/jobs/{jid2}/print", json={}).status_code == 202  # busy or idle, setting applies
+    wait_sent(client, jid2)
+    assert uckprint.uploads[-1].content.count(b"TIMELAPSE_FRAME") == 3
 
 
 def test_render_stores_video_and_frees_the_pi(client, uckprint, tmp_path):

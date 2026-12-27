@@ -46,8 +46,13 @@ class ResendRequest(BaseModel):
 class PrintRequest(BaseModel):
     # the person confirmed at the printer: bed clear, the job's filament loaded and its nozzle fitted
     confirm: bool = False
-    # a layer timelapse (printers whose firmware has the TIMELAPSE_FRAME macro, see timelapse.py)
-    timelapse: bool = False
+    # a layer timelapse (printers whose firmware has the TIMELAPSE_FRAME macro, see timelapse.py); None: the global
+    # setting (GET/PUT /api/settings/timelapse), applied only where the printer can
+    timelapse: bool | None = None
+
+
+class TimelapseSetting(BaseModel):
+    always: bool
 
 
 class PrinterAction(BaseModel):
@@ -364,6 +369,7 @@ def create_app(settings: Settings | None = None, engine: EngineAdapter | None = 
             raise HTTPException(409, why)
         if body.timelapse and not timelapse_ok(p):
             raise HTTPException(422, f"{name} can't record a timelapse (no camera or no TIMELAPSE_FRAME macro)")
+        want_tl = body.timelapse if body.timelapse is not None else (timelapse.always(st.db) and timelapse_ok(p))
         actor = identity.user_label(identity.request_user(request))
         if action == "print":
             if not body.confirm:
@@ -377,14 +383,14 @@ def create_app(settings: Settings | None = None, engine: EngineAdapter | None = 
         spec = {"hold": False, "require_ready": action == "print"}
         had_frames = bool(uj and (uj.get("metadata") or {}).get("timelapse_frames"))
         try:
-            if uj is not None and body.timelapse != had_frames:
+            if uj is not None and want_tl != had_frames:
                 # uckprint's stored file has (or lacks) the frame marker: upload the G-code again, made to match
                 if uj.get("state") == "held":
                     st.uckprint.job_action(uj["id"], {"action": "cancel", "reason": "sent again from uckslice"},
                                            actor=actor)
                 uj = None
             if uj is None:
-                enqueue_send(st, request, jid, pid, start=True, timelapse=body.timelapse)
+                enqueue_send(st, request, jid, pid, start=True, timelapse=want_tl)
             elif uj.get("state") == "held":
                 st.uckprint.patch_job(uj["id"], spec, actor=actor)
             else:  # ended (failed/cancelled/completed): a new uckprint job from the stored file
@@ -440,7 +446,17 @@ def create_app(settings: Settings | None = None, engine: EngineAdapter | None = 
                        progress={"percent": prog.get("percent"), "time_left_s": prog.get("remaining_s"),
                                  "layer": prog.get("layer")})
         action, why = next_action(j, u if pid == j["printer"] else None, p, name)
-        return {**out, "action": action, "action_reason": why, "timelapse_supported": timelapse_ok(p)}
+        return {**out, "action": action, "action_reason": why, "timelapse_supported": timelapse_ok(p),
+                "timelapse_always": timelapse.always(st.db)}
+
+    @app.get("/api/settings/timelapse")
+    def get_timelapse_setting(request: Request):
+        return {"always": timelapse.always(request.app.state.db)}
+
+    @app.put("/api/settings/timelapse")
+    def put_timelapse_setting(body: TimelapseSetting, request: Request):
+        timelapse.set_always(request.app.state.db, body.always)
+        return {"always": body.always}
 
     @app.get("/api/printers/{pid}/queue")
     def printer_queue(pid: str, request: Request):

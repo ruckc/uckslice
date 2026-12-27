@@ -27,6 +27,8 @@ export type PrinterStatus =
 			camera_ids: string[];
 			/** the firmware has a camera light (uckprint firmware.capabilities.light) */
 			light_supported?: boolean;
+			/** the firmware has the TIMELAPSE_FRAME macro */
+			timelapse_supported?: boolean;
 			light?: LightState | null;
 	  };
 export type LightState = { on: boolean; brightness: number; color: string };

@@ -6,10 +6,12 @@
 		NumberInput,
 		SegmentedControl,
 		Slider,
+		Switch,
 		Textarea,
 		toasts
 	} from '@ruckc/truss-ui';
 	import { onMount } from 'svelte';
+	import { jobsApi } from './jobs';
 	import {
 		operatorApi,
 		poll,
@@ -135,6 +137,23 @@
 			busy = false;
 		}
 	}
+	// global: every print records a timelapse where the printer can
+	let tlAlways = $state<boolean | null>(null);
+	onMount(() => {
+		jobsApi
+			.timelapseSetting()
+			.then((r) => (tlAlways = r.always))
+			.catch(() => {});
+	});
+	async function setTimelapse(on: boolean) {
+		try {
+			tlAlways = (await jobsApi.setTimelapseSetting(on)).always;
+			toasts.success(on ? 'Every print records a timelapse' : 'Timelapses off');
+		} catch (e) {
+			toasts.danger(e instanceof Error ? e.message : String(e));
+		}
+	}
+
 	async function queueToggle() {
 		try {
 			await operatorApi.queueOp(printer.id, queuePaused ? 'resume' : 'pause');
@@ -424,6 +443,17 @@
 					bind:value={fan}
 					format={(n) => `${n}%`}
 					disabled={!connected}
+				/>
+			</section>
+		{/if}
+
+		{#if live.timelapse_supported && tlAlways !== null}
+			<section aria-label="Timelapse">
+				<Switch
+					checked={tlAlways}
+					onchange={setTimelapse}
+					label="Timelapse every print"
+					description="Parks the head out of view at each layer (about 3 s per layer). Videos are in Queue → Past prints."
 				/>
 			</section>
 		{/if}

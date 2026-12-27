@@ -46,6 +46,20 @@ def inject(src: Path, dst: Path) -> int:
     return n
 
 
+K_ALWAYS = "timelapse.always"
+
+
+def always(db) -> bool:
+    """The global setting: record a timelapse of every print where the printer can (default on)."""
+    r = db.one("SELECT value FROM app_state WHERE key=?", (K_ALWAYS,))
+    return (r["value"] if r else "1") == "1"
+
+
+def set_always(db, on: bool) -> None:
+    db.execute("INSERT INTO app_state(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE "
+               "SET value=excluded.value, updated_at=now()", (K_ALWAYS, "1" if on else "0"))
+
+
 def video_path(data_dir: Path, ujid: str) -> Path:
     return data_dir / "timelapses" / f"{ujid}.mp4"
 
