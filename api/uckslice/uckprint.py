@@ -235,6 +235,9 @@ def status_view(pid: str, p: dict) -> dict:
         # laser-capable printers: the mounted toolhead {tool, name, laser_w, output_on, focus_height_mm} and the
         # enclosure {door_open}, as uckprint detects them (null until the printer is connected)
         "toolhead": p.get("toolhead"), "enclosure": p.get("enclosure"),
+        # the camera light: shown only when the firmware has one; {on, brightness, color}
+        "light_supported": ((p.get("firmware") or {}).get("capabilities") or {}).get("light") is True,
+        "light": p.get("light"),
     }
 
 

@@ -25,7 +25,11 @@ export type PrinterStatus =
 			queue: { paused?: boolean; length?: number; blocked_reason?: string | null };
 			/** cameras uckprint has on this printer; shown through /api/cameras/{id}/... */
 			camera_ids: string[];
+			/** the firmware has a camera light (uckprint firmware.capabilities.light) */
+			light_supported?: boolean;
+			light?: LightState | null;
 	  };
+export type LightState = { on: boolean; brightness: number; color: string };
 export type Readiness = {
 	printer_id: string;
 	state: 'needs_reset' | 'ready';
@@ -101,7 +105,8 @@ export type ControlAction =
 	| { action: 'cooldown' | 'emergency_stop' | 'connect' | 'motors_off' | 'unload' }
 	| { action: 'move'; x?: number; y?: number; z?: number; speed_mm_s?: number }
 	| { action: 'extrude'; length_mm: number; speed_mm_s?: number }
-	| { action: 'fan'; speed: number };
+	| { action: 'fan'; speed: number }
+	| { action: 'light'; on: boolean; brightness?: number; color?: string };
 const post = <T>(url: string, body?: unknown) =>
 	json<T>(url, {
 		method: 'POST',

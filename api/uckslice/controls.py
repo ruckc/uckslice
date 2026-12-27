@@ -57,7 +57,15 @@ class Fan(BaseModel):
     speed: float = Field(ge=0, le=1)
 
 
-Control = Annotated[Union[Home, SetTemp, Simple, Move, Extrude, Fan], Field(discriminator="action")]
+class Light(BaseModel):
+    """The camera light (a WS2812B strip on the Ender 5); allowed while printing."""
+    action: Literal["light"]
+    on: bool
+    brightness: float = Field(1, ge=0, le=1)
+    color: str = Field("#ffffff", pattern=r"^#[0-9a-fA-F]{6}$")
+
+
+Control = Annotated[Union[Home, SetTemp, Simple, Move, Extrude, Fan, Light], Field(discriminator="action")]
 
 
 class Gcode(BaseModel):

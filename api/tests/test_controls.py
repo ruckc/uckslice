@@ -71,3 +71,15 @@ def test_unload_is_a_tip_push_then_one_fast_pull(client, uckprint):
     assert client.post("/api/printers/ender5/control", json={"action": "unload"}).status_code == 202
     assert [c[1] for c in uckprint.controls] == [{"action": "extrude", "length_mm": 10, "speed_mm_s": 5},
                                                  {"action": "extrude", "length_mm": -80, "speed_mm_s": 40}]
+
+
+def test_light(client, uckprint):
+    assert client.post("/api/printers/ender5/control", json={"action": "light", "on": True}).status_code == 202
+    assert uckprint.controls[-1][1] == {"action": "light", "on": True, "brightness": 1, "color": "#ffffff"}
+    b = {"action": "light", "on": True, "brightness": 0.4, "color": "#ffcc88"}
+    assert client.post("/api/printers/ender5/control", json=b).status_code == 202
+    for bad in ({"action": "light"}, {"action": "light", "on": True, "brightness": 2},
+                {"action": "light", "on": True, "color": "red"}):
+        assert client.post("/api/printers/ender5/control", json=bad).status_code == 422, bad
+    uckprint.pstate["ender5"] = "printing"  # allowed while printing
+    assert client.post("/api/printers/ender5/control", json={"action": "light", "on": False}).status_code == 202

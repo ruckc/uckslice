@@ -10,6 +10,7 @@
 		toasts
 	} from '@ruckc/truss-ui';
 	import { onMount } from 'svelte';
+	import CameraLight from './CameraLight.svelte';
 	import CameraView from './CameraView.svelte';
 	import QueueList from './jobs/QueueList.svelte';
 	import {
@@ -165,10 +166,15 @@
 	{/snippet}
 
 	{#if status?.available && status.camera_ids?.length}
-		<section aria-label="Camera">
+		<section aria-label="Camera" class="camera">
 			{#each status.camera_ids as cid (cid)}
 				<CameraView id={cid} label={printer.name} />
 			{/each}
+			{#if status.light_supported}
+				<div class="light-ctl">
+					<CameraLight printerId={printer.id} light={status.light ?? null} onchange={refresh} />
+				</div>
+			{/if}
 		</section>
 	{/if}
 
@@ -324,6 +330,18 @@
 </Card>
 
 <style>
+	.camera {
+		position: relative;
+	}
+	/* over the camera image's top-right corner */
+	.light-ctl {
+		position: absolute;
+		top: 0.5rem;
+		right: 0.5rem;
+		background: color-mix(in srgb, var(--tr-surface, #fff) 85%, transparent);
+		border-radius: 999px;
+		padding: 0.125rem;
+	}
 	.job {
 		display: flex;
 		align-items: center;
