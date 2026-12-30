@@ -88,7 +88,7 @@ def toolhead_for(printer: str, opts: "ToolheadOptions | dict") -> op.Toolhead:
     return th
 
 
-@functools.lru_cache(maxsize=4)
+@functools.lru_cache(maxsize=2)  # parsed parts of the models last checked (a 150 mm tile: ~45 MB)
 def _parts_cached(path: str, sha: str) -> tuple[op.Part, ...]:
     return tuple(op.read_parts(Path(path).read_bytes()))
 

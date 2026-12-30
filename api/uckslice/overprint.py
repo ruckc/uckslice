@@ -760,13 +760,58 @@ def read_parts(data: bytes) -> list[Part]:
     import zipfile
     from uckslice.thumbnails import _local
 
+    # Streamed (iterparse, elements cleared as they are read): an export of 600 000 triangles is a 40 MB XML file,
+    # which as an element tree took 670 MB and 18 s.
+    objects: dict[tuple[str, str], dict] = {}  # (model path, id) -> {attrs, mesh, components}
+    materials: dict[tuple[str, str], list[str | None]] = {}  # basematerials group -> display colours
+    builds: dict[str, list[dict]] = {}  # model path -> its build items' attributes
+    cfg_parts: dict[str, dict[str, tuple[str | None, str, int | None]]] = {}  # object -> part -> (name, subtype, ext)
+
+    def parse_model(path: str, stream) -> None:
+        obj = None
+        verts: list[tuple[float, float, float]] = []
+        tris: list[tuple[int, int, int]] = []
+        group: list[str | None] | None = None
+        for ev, e in ET.iterparse(stream, events=("start", "end")):
+            tag = _local(e.tag)
+            if ev == "start":
+                if tag == "object":
+                    obj = {"attrs": dict(e.attrib), "mesh": None, "components": []}
+                    verts, tris = [], []
+                elif tag == "basematerials":
+                    group = []
+                    materials[(path, e.get("id"))] = group
+                elif tag == "build":
+                    builds[path] = []
+                continue
+            if tag == "vertex":
+                verts.append((float(e.get("x")), float(e.get("y")), float(e.get("z"))))
+            elif tag == "triangle":
+                tris.append((int(e.get("v1")), int(e.get("v2")), int(e.get("v3"))))
+            elif tag == "mesh" and obj is not None:
+                v, t = np.array(verts, float).reshape(-1, 3), np.array(tris, np.int64).reshape(-1, 3)
+                if len(t) and (t.min() < 0 or t.max() >= len(v)):
+                    raise ValueError("3MF triangle names a missing vertex")
+                obj["mesh"] = v[t] if len(t) else np.zeros((0, 3, 3))
+                verts, tris = [], []
+            elif tag == "component" and obj is not None:
+                obj["components"].append((e.get("objectid"), e.get(_NS_PROD + "path") or path, e.get("transform")))
+            elif tag == "object" and obj is not None:
+                objects[(path, obj["attrs"].get("id"))] = obj
+                obj = None
+            elif tag == "base" and group is not None:
+                group.append(e.get("displaycolor"))
+            elif tag == "item" and path in builds:
+                builds[path].append(dict(e.attrib))
+            if tag in ("vertex", "triangle", "mesh", "object", "component", "item", "base"):
+                e.clear()
+
     with zipfile.ZipFile(io.BytesIO(data)) as z:
         names = z.namelist()
-        models = {}
         for n in names:
             if n.lower().endswith(".model"):
-                models["/" + n.lstrip("/")] = ET.fromstring(z.read(n))
-        cfg_parts: dict[str, dict[str, tuple[str | None, str, int | None]]] = {}  # object -> part -> (name, subtype, extruder)
+                with z.open(n) as f:
+                    parse_model("/" + n.lstrip("/"), f)
         if "Metadata/model_settings.config" in names:
             for o in ET.fromstring(z.read("Metadata/model_settings.config")).iter("object"):
                 parts = {}
@@ -776,37 +821,19 @@ def read_parts(data: bytes) -> list[Part]:
                     parts[p.get("id")] = (meta.get("name"), p.get("subtype") or "normal_part",
                                           int(ext) if ext and ext.strip().isdigit() else None)
                 cfg_parts[o.get("id")] = parts
-    if not models:
+    if not objects:
         raise ValueError("no 3D model in the 3MF")
-    objects: dict[tuple[str, str], ET.Element] = {}
-    materials: dict[tuple[str, str], list[str | None]] = {}  # basematerials group -> display colours
-    for path, root in models.items():
-        for e in root.iter():
-            if _local(e.tag) == "object":
-                objects[(path, e.get("id"))] = e
-            elif _local(e.tag) == "basematerials":
-                materials[(path, e.get("id"))] = [b.get("displaycolor") for b in e if _local(b.tag) == "base"]
-
-    def colour_of(path: str, obj) -> str | None:
-        if obj is None or obj.get("pid") is None:
-            return None
-        group = materials.get((path, obj.get("pid"))) or []
-        k = int(obj.get("pindex") or 0)
-        c = group[k] if 0 <= k < len(group) else None
-        return c[:7].lower() if c and c.startswith("#") and len(c) >= 7 else None
-    root_path = next((p for p, r in models.items() if any(_local(e.tag) == "build" for e in r)), None)
-    if root_path is None:
+    if not builds:
         raise ValueError("the 3MF has no build items")
 
-    def mesh_of(obj) -> np.ndarray | None:
-        mesh = next((e for e in obj if _local(e.tag) == "mesh"), None)
-        if mesh is None:
+    def colour_of(path: str, obj) -> str | None:
+        a = (obj or {}).get("attrs", {})
+        if a.get("pid") is None:
             return None
-        v = np.array([[float(e.get("x")), float(e.get("y")), float(e.get("z"))]
-                      for e in mesh.iter() if _local(e.tag) == "vertex"], float)
-        t = np.array([[int(e.get("v1")), int(e.get("v2")), int(e.get("v3"))]
-                      for e in mesh.iter() if _local(e.tag) == "triangle"], np.int64)
-        return v[t] if len(v) and len(t) else np.zeros((0, 3, 3))
+        group = materials.get((path, a["pid"])) or []
+        k = int(a.get("pindex") or 0)
+        c = group[k] if 0 <= k < len(group) else None
+        return c[:7].lower() if c and c.startswith("#") and len(c) >= 7 else None
 
     def apply(tris: np.ndarray, m: np.ndarray) -> np.ndarray:
         return tris @ m[:3] + m[3]
@@ -818,47 +845,42 @@ def read_parts(data: bytes) -> list[Part]:
         obj = objects.get((path, oid))
         if obj is None:
             raise ValueError(f"3MF object {oid} is missing")
-        own = mesh_of(obj)
+        own = obj["mesh"]
         out = [apply(own, m)] if own is not None and len(own) else []
-        comps = next((e for e in obj if _local(e.tag) == "components"), None)
-        for c in ([] if comps is None else [e for e in comps if _local(e.tag) == "component"]):
-            cm = _transform(c.get("transform"))
-            sub = flatten(c.get(_NS_PROD + "path") or path, c.get("objectid"), np.vstack([cm[:3] @ m[:3], cm[3] @ m[:3] + m[3]]),
-                          depth + 1)
+        for cid, cpath, ctr in obj["components"]:
+            cm = _transform(ctr)
+            sub = flatten(cpath, cid, np.vstack([cm[:3] @ m[:3], cm[3] @ m[:3] + m[3]]), depth + 1)
             if len(sub):
                 out.append(sub)
         return np.concatenate(out) if out else np.zeros((0, 3, 3))
 
     found: dict[str, list[np.ndarray]] = {}
     info: dict[str, tuple[int | None, str | None]] = {}
-    build = next(e for e in models[root_path].iter() if _local(e.tag) == "build")
-    for item in (e for e in build if _local(e.tag) == "item"):
-        path = item.get(_NS_PROD + "path") or root_path
-        oid = item.get("objectid")
-        top = objects.get((path, oid))
-        if top is None:
-            raise ValueError(f"3MF build item names a missing object {oid}")
-        bm = _transform(item.get("transform"))
-        comps = next((e for e in top if _local(e.tag) == "components"), None)
-        cfg = cfg_parts.get(oid, {})
-        if comps is None:
-            own = cfg.get(oid, (None, "normal_part", None))
-            nm = own[0] or top.get("name") or f"object {oid}"
-            found.setdefault(nm, []).append(flatten(path, oid, bm))
-            info.setdefault(nm, (own[2], colour_of(path, top)))
-            continue
-        for k, c in enumerate((e for e in comps if _local(e.tag) == "component"), 1):
-            cid = c.get("objectid")
-            cpath = c.get(_NS_PROD + "path") or path
-            cname, subtype, ext = cfg.get(cid, (None, "normal_part", None))
-            if subtype != "normal_part":
+    for root_path, items in builds.items():
+        for item in items:
+            path = item.get(_NS_PROD + "path") or root_path
+            oid = item.get("objectid")
+            top = objects.get((path, oid))
+            if top is None:
+                raise ValueError(f"3MF build item names a missing object {oid}")
+            bm = _transform(item.get("transform"))
+            cfg = cfg_parts.get(oid, {})
+            if not top["components"]:
+                own = cfg.get(oid, (None, "normal_part", None))
+                nm = own[0] or top["attrs"].get("name") or f"object {oid}"
+                found.setdefault(nm, []).append(flatten(path, oid, bm))
+                info.setdefault(nm, (own[2], colour_of(path, top)))
                 continue
-            child = objects.get((cpath, cid))
-            nm = cname or (child.get("name") if child is not None else None) or f"part {k}"
-            cm = _transform(c.get("transform"))
-            m = np.vstack([cm[:3] @ bm[:3], cm[3] @ bm[:3] + bm[3]])
-            found.setdefault(nm, []).append(flatten(cpath, cid, m))
-            info.setdefault(nm, (ext, colour_of(cpath, child)))
+            for k, (cid, cpath, ctr) in enumerate(top["components"], 1):
+                cname, subtype, ext = cfg.get(cid, (None, "normal_part", None))
+                if subtype != "normal_part":
+                    continue
+                child = objects.get((cpath, cid))
+                nm = cname or (child["attrs"].get("name") if child is not None else None) or f"part {k}"
+                cm = _transform(ctr)
+                m = np.vstack([cm[:3] @ bm[:3], cm[3] @ bm[:3] + bm[3]])
+                found.setdefault(nm, []).append(flatten(cpath, cid, m))
+                info.setdefault(nm, (ext, colour_of(cpath, child)))
     out = [Part(n, np.concatenate(t), *info.get(n, (None, None))) for n, t in found.items() if sum(len(a) for a in t)]
     return sorted(out, key=lambda p: p.extruder if p.extruder is not None else 1 << 30)
 
