@@ -5,6 +5,8 @@ export type PrinterInfo = {
 	id: string;
 	name: string;
 	nozzles: string[];
+	/** what this printer last printed (else last sliced for it) */
+	last_filament?: string | null;
 };
 export type PrinterStatus =
 	| { available: false; reason: string; message: string }

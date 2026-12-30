@@ -155,9 +155,14 @@ export class PlateScene {
 		b.getCenter(c);
 		const s = new Vector3();
 		b.getSize(s);
-		const d = Math.max(s.x, s.y, s.z, 20) * 2.4;
+		// fit the bounding sphere in the narrower of the two fields of view, with a margin around it
+		const r = Math.max(s.length() / 2, 10);
+		const v = (this.camera.fov * Math.PI) / 180;
+		const h = 2 * Math.atan(Math.tan(v / 2) * this.camera.aspect);
+		const d = (r / Math.sin(Math.min(v, h) / 2)) * 1.9;
+		const dir = new Vector3(-0.5, -0.9, 0.6).normalize();
 		this.controls.target.copy(c);
-		this.camera.position.set(c.x - d * 0.5, c.y - d * 0.9, c.z + d * 0.6);
+		this.camera.position.copy(c).addScaledVector(dir, d);
 		this.controls.update();
 		this.draw();
 	}

@@ -3,7 +3,7 @@
 
 Layer order (later wins):
   machine : base/machine < printers/<p>/machine < nozzles/<n>/machine
-  process : base/process < printers/<p>/process < nozzles/<n>/process [< overlays/brick_layers] < filaments/<f>._process
+  process : base/process (brick layers on) < printers/<p>/process < nozzles/<n>/process [< overlays/no_brick_layers when off] < filaments/<f>._process
   filament: base/filament < filaments/<f> < printers/<p>/filaments/<f> (optional)
 
 Keys starting with "_" are repo-only metadata; they are stripped from output
@@ -47,8 +47,8 @@ def compose(printer, nozzle, filament, brick=False):
     m["printer_settings_id"] = mname
 
     layers = [load("base", "process.json"), load("printers", printer, "process.json"), load("nozzles", nozzle, "process.json")]
-    if brick:
-        layers.append(load("overlays", "brick_layers.json"))
+    if not brick:  # brick layers are on in base/process.json; the switch off applies the opt-out overlay
+        layers.append(load("overlays", "no_brick_layers.json"))
     # a filament may need process settings of its own (ASA/ABS: always a brim against warping); its `_process` wins
     layers.append((load("filaments", f"{filament}.json") or {}).get("_process"))
     p, pm = merge(*layers)

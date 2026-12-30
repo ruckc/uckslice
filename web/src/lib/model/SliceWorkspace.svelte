@@ -50,7 +50,7 @@
 	let printer = $state<string | null>(null);
 	let nozzle = $state<number | null>(0.4);
 	let filament = $state<string | null>('PLA');
-	let brickLayers = $state(false);
+	let brickLayers = $state(true); // brick layers are the default (base profile); the switch turns them off
 	let overrides = $state<Values>({});
 	let derivedProfile = $state<string | null>(null);
 	let busy = $state(false);
@@ -64,6 +64,15 @@
 
 	$effect(() => {
 		if (printer === null && printers.length) printer = printers[0].id;
+	});
+
+	// each printer remembers its filament: choosing a printer (not opening a slice) picks what it last printed
+	let filamentFor: string | null = null;
+	$effect(() => {
+		const p = printers.find((x) => x.id === printer);
+		if (!p || filamentFor === p.id) return;
+		filamentFor = p.id;
+		if (p.last_filament && (!job || job.printer !== p.id)) filament = p.last_filament.toUpperCase();
 	});
 
 	// an opened slice: its settings fill the form (slicing again starts from them)

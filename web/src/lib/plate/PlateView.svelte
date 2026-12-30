@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { fillHeight } from '../fillHeight';
 	import { Button, NumberInput, Spinner } from '@ruckc/truss-ui';
 	import { PlateScene, identity, loadGeometry, type Bed, type Transform } from './scene';
 
@@ -120,7 +121,7 @@
 			if (loaded) {
 				if (!asPlaced) center();
 				refresh();
-				const b = fixed ? plate.bounds(t) : null;
+				const b = plate.bounds(t);
 				if (b) plate.frameOn(b);
 			} else refresh();
 		}
@@ -151,11 +152,9 @@
 					t.pos.x += keep.x - plate.bed.x / 2;
 					t.pos.y += keep.y - plate.bed.y / 2;
 				}
-				// a preview: zoom to the model (small parts are specks in a whole build volume)
-				if (fixed) {
-					const b = plate.bounds(t);
-					if (b) plate.frameOn(b);
-				}
+				// zoom to the model, as the G-code preview does (small parts are specks in a whole build volume)
+				const b = plate.bounds(t);
+				if (b) plate.frameOn(b);
 			})
 			.catch((e) => {
 				if (!stale) error = e instanceof Error ? e.message : String(e);
@@ -174,7 +173,7 @@
 
 <section class="plate" aria-label="Build plate">
 	<div class="stage">
-		<div class="view" bind:this={host} data-testid="plate-canvas"></div>
+		<div class="view" bind:this={host} {@attach fillHeight()} data-testid="plate-canvas"></div>
 		{#if !error && (loading || (file && !loaded))}
 			<div class="busy">
 				<Spinner size={48} label="Loading the model" />

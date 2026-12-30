@@ -1,0 +1,7 @@
+{
+  "type": "process",
+  "_status": "experimental",
+  "_notes": "Brick layers (staggered perimeters, Orca PR #8181) are on in base/process.json; this overlay turns them off for a slice (the Brick layers switch off). The base keeps arachne, inner/outer walls and only_one_wall_first_layer 0, which are fine without staggering.",
+  "_source": "OrcaSlicer/OrcaSlicer PR #8181 (OPEN, unmerged at 3e1f6ed): option `staggered_perimeters` (coBool, label 'Stagger perimeters'). Confirm the key against the pinned engine build.",
+  "staggered_perimeters": "0"
+}

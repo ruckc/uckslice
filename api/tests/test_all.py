@@ -127,7 +127,7 @@ def wait_sent_after(client, jid, action):
 
 def test_printers_listing_has_no_octoprint_fields(client):
     ps = client.get("/api/printers").json()
-    assert set(ps[0]) == {"id", "name", "bed", "nozzles", "tools", "laser"}
+    assert set(ps[0]) == {"id", "name", "bed", "nozzles", "tools", "laser", "last_filament"}
     assert client.put("/api/printers/ender5", json={"api_key": "K"}).status_code == 405
 
 
@@ -180,7 +180,7 @@ def test_real_profiles_compose_brick():
     off = store.resolve("ender5", "0.4", "pla", False)
     on = store.resolve("ender5", "0.4", "pla", True)
     assert on.process.get("staggered_perimeters") in (True, "1", 1)
-    assert not off.process.get("staggered_perimeters")
+    assert off.process.get("staggered_perimeters") in (False, "0", 0)  # brick layers on in base; off = the opt-out overlay
 
 
 # --- profile editor (issue #11) ---
@@ -200,7 +200,7 @@ def editor_client(settings, tmp_path):
 def test_fragment_list_and_get(editor_client):
     r = editor_client.get("/api/profiles/fragments").json()
     ids = {f["id"] for f in r}
-    assert {"base/process", "printers/ender5/machine", "nozzles/0.4/process", "filaments/pla", "overlays/brick_layers",
+    assert {"base/process", "printers/ender5/machine", "nozzles/0.4/process", "filaments/pla", "overlays/no_brick_layers",
             "printers/a350/filaments/abs"} <= ids
     g = editor_client.get("/api/profiles/fragments/nozzles/0.4/process").json()
     assert g["modified"] is False and g["content"] == g["default"]
@@ -549,3 +549,16 @@ def test_new_material_created_listed_sliced_and_deleted(editor_client):
     assert "my-pla" not in editor_client.get("/api/profiles").json()["filaments"]
     assert editor_client.put("/api/profiles/fragments/process/new", json={"content": base}).status_code in (400, 404)
     assert editor_client.put("/api/profiles/fragments/nozzles/0.5/process", json={"content": base}).status_code == 404
+
+
+def test_printer_remembers_its_last_filament(client):
+    assert {p["id"]: p["last_filament"] for p in client.get("/api/printers").json()}["ender5"] is None
+    jid = make_job(client, filament="petg")
+    wait_done(client, jid)
+    assert client.get("/api/printers/ender5").json()["last_filament"] == "petg"  # last sliced
+    asa = make_job(client, filament="asa")
+    wait_done(client, asa)
+    client.app.state.db.execute("INSERT INTO prints(job_id, printer, outcome, source, started_at) "
+                                "VALUES(?,?,?,?,now())", (jid, "ender5", "completed", "uckprint"))
+    assert client.get("/api/printers/ender5").json()["last_filament"] == "petg"  # last printed wins
+    assert client.get("/api/printers/a350").json()["last_filament"] is None

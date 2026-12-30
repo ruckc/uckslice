@@ -250,7 +250,7 @@ def get_catalog(request: Request):
 
 
 @router.get("/baseline")
-def baseline(request: Request, printer: str, nozzle: str, filament: str, brick: bool = False,
+def baseline(request: Request, printer: str, nozzle: str, filament: str, brick: bool = True,
              derived_profile: str | None = None):
     """Catalog-key values of the composed profile (with a derived profile's chain applied), in Orca form.
     The UI marks a setting 'modified' when its override differs from this."""

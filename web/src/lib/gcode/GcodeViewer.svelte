@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { fillHeight } from '../fillHeight';
 	import { Button, Checkbox, Slider } from '@ruckc/truss-ui';
 	import {
 		BufferAttribute,
@@ -169,7 +170,7 @@
 </script>
 
 <div class="viewer" data-testid="gcode-viewer">
-	<div class="stage">
+	<div class="stage" {@attach fillHeight()}>
 		<canvas bind:this={canvas} aria-label="G-code layer preview"></canvas>
 		{#if error}<p class="err">{error}</p>{/if}
 	</div>

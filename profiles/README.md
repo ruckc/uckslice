@@ -15,7 +15,7 @@ Creality profiles in `resources/profiles/Creality`. Re-extract `known_keys.txt` 
 | Type | Order |
 |------|-------|
 | machine  | `base/machine.json` < `printers/<p>/machine.json` < `nozzles/<n>/machine.json` |
-| process  | `base/process.json` < `printers/<p>/process.json` < `nozzles/<n>/process.json` < optional `overlays/brick_layers.json` |
+| process  | `base/process.json` (brick layers on) < `printers/<p>/process.json` < `nozzles/<n>/process.json` < `overlays/no_brick_layers.json` when brick layers are off < the filament's `_process` |
 | filament | `base/filament.json` < `filaments/<f>.json` < optional `printers/<p>/filaments/<f>.json` |
 
 Printers: `ender5`, `a350`. Nozzles: `0.2 0.4 0.6 0.8`. Filaments: `pla petg abs asa`.
@@ -68,7 +68,7 @@ Baselines, flow/PA untuned; retraction inherits the printer (`filament_retract* 
 | ABS  | 250 (255) | 100 (105) | 0-30 | 0.98 | **enclosure required**, brim, ventilation |
 | ASA  | 255 (260) | 100 (105) | 0-30 | 0.98 | **enclosure required**, ventilation |
 
-## Brick layers overlay (`overlays/brick_layers.json`)
+## Brick layers (on by default in `base/process.json`; `overlays/no_brick_layers.json` turns them off)
 Source: OrcaSlicer PR #8181 "Brick Layers / Staggered Perimeter implementation" (state OPEN, not merged into Orca main at the pinned key list;
 the engine pin must be a build that contains it). Config key: **`staggered_perimeters`** (bool, "Stagger perimeters"; GUI: Quality > walls).
 Behavior from the diff: odd-numbered inset perimeters (2nd, 4th, ...) of the outermost walls are raised by half a layer height and printed after

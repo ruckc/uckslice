@@ -7,6 +7,8 @@ export type Printer = {
 	bed?: Bed;
 	nozzles: number[];
 	filaments: string[];
+	/** what this printer last printed (else last sliced for it): the default filament */
+	last_filament?: string | null;
 };
 export type Profile = {
 	id: string;

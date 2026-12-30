@@ -152,10 +152,19 @@ def create_app(settings: Settings | None = None, engine: EngineAdapter | None = 
     app.include_router(calibration.router)  # /api/benchmarks/*
     app.include_router(laser_api.router)  # /api/laser/*
 
+    def last_filament(st, pid):
+        """What the printer last printed (else what was last sliced for it): the slicer's and readiness' default."""
+        r = st.db.one("SELECT j.filament FROM prints p JOIN jobs j ON j.id = p.job_id WHERE p.printer=? "
+                      "AND j.filament IS NOT NULL AND COALESCE(j.tool, 'fdm') = 'fdm' "
+                      "ORDER BY COALESCE(p.started_at, p.created_at) DESC, p.id DESC LIMIT 1", (pid,)) \
+            or st.db.one("SELECT filament FROM jobs WHERE printer=? AND filament IS NOT NULL "
+                         "AND COALESCE(tool, 'fdm') = 'fdm' ORDER BY id DESC LIMIT 1", (pid,))
+        return r["filament"] if r else None
+
     def printer_view(st, pid):
         p = st.printers[pid]
         return {"id": pid, "name": p["name"], "bed": p["bed"], "nozzles": p.get("nozzles", []),
-                "tools": p.get("tools") or ["fdm"], "laser": p.get("laser")}
+                "tools": p.get("tools") or ["fdm"], "laser": p.get("laser"), "last_filament": last_filament(st, pid)}
 
     def get_printer(request: Request, pid: str):
         if pid not in request.app.state.printers:
@@ -206,7 +215,7 @@ def create_app(settings: Settings | None = None, engine: EngineAdapter | None = 
     @app.post("/api/jobs", status_code=202)
     def create_job(request: Request, model: UploadFile | None = File(None), model_id: int | None = Form(None),
                    printer: str = Form(...), nozzle: str = Form(...), filament: str = Form(...),
-                   brick_layers: bool = Form(False), overrides: str | None = Form(None),
+                   brick_layers: bool = Form(True), overrides: str | None = Form(None),
                    derived_profile: str | None = Form(None), placed: bool = Form(False)):
         """Slice a model. Give `model` (an upload; catalogued, same bytes = same catalog model), `model_id` (slice the
         catalog file), or both (slice the upload, e.g. the plate's arrangement, as a version of catalog model

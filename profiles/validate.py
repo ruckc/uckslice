@@ -158,10 +158,10 @@ def check_combo(printer, nozzle, fil, brick):
         pos = i
     if r["todo_marker"] not in sg:
         err(f"{tag}: start gcode lost {r['todo_marker']} probe/verification TODO")
-    # brick overlay
+    # brick layers (on in base/process.json; overlays/no_brick_layers.json turns them off)
     if brick:
         if p.get("staggered_perimeters") != "1":
-            err(f"{tag}: brick overlay did not enable staggered_perimeters")
+            err(f"{tag}: brick layers did not enable staggered_perimeters")
         if abs(lh - ilh) > 1e-9:
             err(f"{tag}: brick needs initial_layer_print_height == layer_height")
         if p["top_surface_line_width"] != p["outer_wall_line_width"]:
@@ -170,8 +170,8 @@ def check_combo(printer, nozzle, fil, brick):
             err(f"{tag}: brick needs arachne and spiral_mode 0")
         if int(p["wall_loops"]) < 2:
             err(f"{tag}: brick needs wall_loops >= 2")
-    elif "staggered_perimeters" in p:
-        err(f"{tag}: staggered_perimeters leaked into non-brick process")
+    elif p.get("staggered_perimeters", "0") != "0":
+        err(f"{tag}: staggered_perimeters still on with brick layers off")
     # warnings
     st = compose.load("nozzles", nozzle, "machine.json").get("_status")
     if st == "untested":

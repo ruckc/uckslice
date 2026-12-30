@@ -62,7 +62,7 @@
 		if (r.status === 'fulfilled') {
 			readiness = r.value;
 			// Pre-fill the form from the last declaration once, never overwrite the user's edits.
-			filament ??= r.value.filament;
+			filament ??= r.value.filament ?? printer.last_filament ?? null;
 			nozzle ??= r.value.nozzle;
 		}
 	}

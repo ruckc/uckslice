@@ -5,6 +5,8 @@
   "wall_generator": "arachne",
   "wall_loops": "3",
   "wall_sequence": "inner wall/outer wall",
+  "staggered_perimeters": "1",
+  "only_one_wall_first_layer": "0",
   "top_shell_layers": "5",
   "bottom_shell_layers": "4",
   "top_shell_thickness": "0.8",
