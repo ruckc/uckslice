@@ -16,6 +16,9 @@ class SliceRequest:
     profile: ResolvedProfile
     overrides: dict = field(default_factory=dict)  # per-job process overrides
     keep_position: bool = False  # the model is placed on the bed already: don't arrange or orient it
+    # more filaments, one per extruder slot after the profile's own (slot 1): multi-colour slices (overprinting).
+    # Each is a resolved filament profile. Empty = the single-filament slice, unchanged.
+    extra_filaments: list[dict] = field(default_factory=list)
 
 
 @dataclass
