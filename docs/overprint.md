@@ -1,7 +1,9 @@
 # Overprinting: a second colour printed onto a finished part
 
-Status: **research and prototype**. Nothing here is wired into the API or UI, and none of it has been printed yet.
-The code is in `api/uckslice/overprint.py` and the tests in `api/tests/test_overprint.py`.
+Status: **built into uckslice, not printed yet.** The checker and G-code generation are in `api/uckslice/overprint.py`,
+the API in `api/uckslice/overprint_api.py`, the MCP tools in `api/uckslice/mcp/overprint_tools.py`, the web page in
+`web/src/lib/model/OverprintWorkspace.svelte`. Tests: `api/tests/test_overprint.py` and `test_overprint_api.py`. See
+"Using it" for the workflow.
 
 ## The question
 
@@ -46,20 +48,80 @@ Margins are in mm (`>50` means more than 50 mm). The rule of thumb that follows 
 - **Steep banks:** wherever the land at an overlay's edge is steeper than the nozzle cone (about 34° for an MK8
   nozzle), the nozzle drags along the bank. It drags along a vertical-walled pocket too (see "Pockets" below).
 
-**On real tiles (next section) the default tile mostly fails, and a flat coastal town passes.** The default tile is
-the Great Smoky Mountains at 1:45,000, 30 mm of relief at 1.5×. With the duct on, about 1% of its water area and 3%
-of its roads pass; at 1.0× with the duct off, 28% of water and 31% of roads pass, or about 80% if the export
-chamfers the edges the nozzle only grazes. Beaufort, NC (flat, coastal) passes everywhere on both printers, with
-those chamfers. Gatlinburg (a town in a narrow mountain valley, 1:15,000) fails almost completely.
+**On real tiles (next sections) mountains mostly fail, flat towns pass.** The default tile is the Great Smoky
+Mountains at 1:45,000. At 1.0× with the duct off, 85% of its water and 89% of its roads pass if the nozzle may graze
+an edge by up to 0.5 mm (what uckslice allows by default); with the duct on, about half. Flat towns (Beaufort, NC;
+terrainprint's Augusta sample) pass nearly everywhere on both printers. Towns in narrow valleys (Gatlinburg) fail.
 
-**So the checker should decide piece by piece:** overprint the pieces that pass, glue the rest.
+**So the checker decides piece by piece:** overprint the pieces that pass, glue the rest (`allow_partial`).
+
+## Using it
+
+1. **The model.** A 3MF holding ONE object whose parts are the colours at their true positions: terrainprint's
+   overprint export (parts `land`, `water`, `roads`, `buildings`; absent kinds left out; water and roads a 0.6 mm film
+   on the land surface; colours as 3MF basematerials; part names and extruder numbers in print order in
+   `Metadata/model_settings.config`). Upload it like any model (web, or MCP `upload_model`). Any multi-part 3MF in the
+   same layout works; `overprint.read_parts()` reads the parts, their extruders (the default print order) and colours.
+2. **The plan.** A filament per part, in print order, the base first. On a model with two or more parts the web shows
+   an **Overprint** tab: printer (the Ender 5 or the A350, the two with toolhead dimensions), nozzle, the Ender 5's
+   duct on or off, a filament per part (up/down to reorder, a switch to leave a part out), and "leave out pieces that
+   collide".
+3. **The check** (`POST /api/overprint/check`, MCP `check_overprint`; the web runs it as the plan changes). Body:
+   `{model_id, printer, nozzle, colours: [{part, filament}], toolhead: {duct}, allow_partial, graze_mm}`. For each
+   colour after the first, every connected piece of the part is checked against what the colours before it leave on
+   the bed, at its first layer (the underside plus one layer, the outline inset by half a line width), on a 0.4 mm
+   grid. Returns per colour `ok`, `min_clearance_mm`, `pieces`, `failing_pieces`, `grazing_pieces`, and the colliding
+   regions `{part, piece, x/y box, worst_mm, solid}`; plus `map`, a top-down PNG (data URL) with its legend: grey
+   land, green clears, cyan grazes, other colours by the toolhead solid that hits. Nothing is saved.
+   - `graze_mm` (default 0.5, 0 = strict): the nozzle (cone or hex, not the heater block, duct or carriage) touching
+     printed plastic by up to this much at an edge is a graze, not a collision. At the overlay's first layer the hot
+     tip smears a fraction of a millimetre off a bank or a neighbouring film. terrainprint's exports graze along most
+     film edges, even on flat towns (see below): a strict check refuses nearly everything.
+   - `allow_partial`: the pieces that collide are left out (one lake, one building, not the whole colour), and the
+     later colours are checked against what is really printed. Print those pieces separately and glue them in place.
+4. **The job** (`POST /api/overprint/jobs`, MCP `create_overprint_job`). The same check; refused (422, with the
+   regions) when a colour collides and `allow_partial` is off. Otherwise a slice job is queued:
+   - the kept parts are written as one object (`write_3mf`), centred on the bed and standing on it, and sliced once by
+     OrcaSlicer with one filament profile per extruder slot (`--load-filaments "a.json;b.json;…"`) and
+     `interface_shells` on (only for this slice);
+   - `make_phased_program` turns the interleaved slice into colour phases and checks every colour again, this time
+     from the G-code (0.25 mm grid), lifting travels over the part. The G-code check is the finer one and can find
+     collisions the mesh check passed (on terrainprint's augusta export: buildings by 0.8 mm where the mesh check saw
+     at most 0.5). A colour that collides there fails the job; with `allow_partial` the pieces under the colliding
+     regions are left out and the parts sliced again (at most twice more);
+   - the job is a normal FDM job: `filament` is the first colour's (uckprint's readiness check), the colour plan is
+     in `job.overprint` (`{colours, toolhead, allow_partial, graze_mm, dropped, skipped_parts, check, phases, swaps}`,
+     migration `0014_overprint.sql`), shown in the job panel. Send and print it like any other job.
+5. **At the printer.** After each colour the printer lifts above the part, parks (Ender 5: X/Y 235, the back right
+   corner where it homes) and pauses:
+
+   ```
+   ; OVERPRINT_SWAP water PLA_blue
+   FILAMENT_SWAP COLOR=water-PLA_blue
+   ```
+
+   `FILAMENT_SWAP` is uckprint's swap command (uckprint 0.7.0); COLOR is the part and the filament with anything
+   outside `[A-Za-z0-9_-]` turned into `-`. uckprint pauses the job (its `pause_resume` keeps the position; no `M600`,
+   no `SAVE_GCODE_STATE`), shows `filament_swap {color, index, count}` on the job and the printer, and allows
+   **extrude** while paused, for unloading, loading and purging; moving and homing stay refused. uckslice shows "Load
+   <color> (swap i of n)" on the printer card with Resume as the primary action, keeps the printer page's Extrude,
+   Retract and Unload usable during the swap, and sends a "filament swap" push notification. Don't home, don't move
+   the part. uckprint refuses `FILAMENT_SWAP` on the Ender 5 until its macros are deployed.
+
+The profiles carry what the slice needs for every job, so a single-colour slice is unchanged:
+`change_filament_gcode = "; OVERPRINT_TOOLCHANGE [next_extruder]"` (base machine), `retract_length_toolchange` = the
+printer's normal retraction (Orca's default is 10 mm), and `filament_is_support = ["0"]` (base filament);
+`profiles/validate.py` checks all three. With the real engine, single-colour slices of the Ender 5 and A350 profiles
+are byte-identical before and after, apart from the timestamp and those keys in the config block.
 
 ## Real tiles
 
 Tiles built with terrainprint's own pipeline: its `Builder` run under Node from the unmodified source, USGS 3DEP
-elevation, OpenStreetMap features, 200 mm wide, 0.5 mm surface spacing, water and streams in insert mode, streets
-in inlay mode, buildings separate. They were then turned into the overprint variant this needs, which terrainprint
-doesn't export yet:
+elevation, OpenStreetMap features, 200 mm wide, 0.5 mm surface spacing, water and streams in insert mode, streets in
+inlay mode, buildings separate. Every tile and figure here was rebuilt with terrainprint `main` at 026ab81, which
+includes 926ae20: before it, USGS elevation was stretched north to south and creeks did not follow their valleys.
+The tiles predate terrainprint's overprint export (next section), so they were turned into the overprint variant
+here:
 
 - each pocket filled to the surface;
 - water and roads become a 0.6 mm film on the surface;
@@ -83,24 +145,24 @@ column is the minimum clearance over all overlays, in mm; negative means a colli
 
 | tile | toolhead | water | roads | buildings (whole) | min clearance |
 |---|---|---|---|---|---|
-| beaufort-1.0 | Ender 5 NG, duct on | 100% (100%) | 85% (100%) | 1/1, area 72% (100%) | -0.5 |
-| beaufort-1.0 | Ender 5 NG, duct off | 100% (100%) | 85% (100%) | 1/1, area 72% (100%) | -0.5 |
-| beaufort-1.0 | A350 module | 100% (100%) | 85% (100%) | 1/1, area 71% (100%) | -0.5 |
-| beaufort-1.5 | Ender 5 NG, duct on | 99% (100%) | 85% (100%) | 1/1, area 72% (100%) | -0.7 |
-| beaufort-1.5 | Ender 5 NG, duct off | 99% (100%) | 85% (100%) | 1/1, area 72% (100%) | -0.7 |
-| beaufort-1.5 | A350 module | 99% (100%) | 85% (100%) | 1/1, area 70% (100%) | -0.7 |
-| gatlinburg-1.0 | Ender 5 NG, duct on | 0% (3%) | 4% (17%) | 0/9, area 0% (0%) | -13.4 |
-| gatlinburg-1.0 | Ender 5 NG, duct off | 10% (22%) | 11% (47%) | 0/9, area 7% (30%) | -8.2 |
-| gatlinburg-1.0 | A350 module | 0% (3%) | 3% (17%) | 0/9, area 0% (0%) | -12.0 |
-| gatlinburg-1.5 | Ender 5 NG, duct on | 0% (0%) | 1% (7%) | 0/9, area 0% (0%) | -22.2 |
-| gatlinburg-1.5 | Ender 5 NG, duct off | 0% (3%) | 5% (15%) | 0/9, area 0% (2%) | -13.4 |
-| gatlinburg-1.5 | A350 module | 0% (0%) | 1% (5%) | 0/9, area 0% (0%) | -21.2 |
-| smokies-1.0 | Ender 5 NG, duct on | 18% (52%) | 17% (51%) | – | -9.8 |
-| smokies-1.0 | Ender 5 NG, duct off | 28% (79%) | 31% (86%) | – | -4.5 |
-| smokies-1.0 | A350 module | 20% (59%) | 17% (54%) | – | -8.5 |
-| smokies-1.5 | Ender 5 NG, duct on | 1% (4%) | 3% (14%) | – | -16.8 |
-| smokies-1.5 | Ender 5 NG, duct off | 14% (46%) | 14% (45%) | – | -9.1 |
-| smokies-1.5 | A350 module | 1% (8%) | 5% (17%) | – | -15.8 |
+| beaufort-1.0 | Ender 5 NG, duct on | 96% (99%) | 86% (100%) | 1/1, area 72% (100%) | -0.7 |
+| beaufort-1.0 | Ender 5 NG, duct off | 96% (99%) | 86% (100%) | 1/1, area 72% (100%) | -0.7 |
+| beaufort-1.0 | A350 module | 96% (99%) | 86% (100%) | 1/1, area 71% (100%) | -0.7 |
+| beaufort-1.5 | Ender 5 NG, duct on | 96% (99%) | 86% (99%) | 1/1, area 72% (100%) | -0.9 |
+| beaufort-1.5 | Ender 5 NG, duct off | 96% (99%) | 86% (99%) | 1/1, area 72% (100%) | -0.9 |
+| beaufort-1.5 | A350 module | 96% (99%) | 85% (99%) | 1/1, area 68% (100%) | -0.9 |
+| gatlinburg-1.0 | Ender 5 NG, duct on | 0% (0%) | 3% (17%) | 0/9, area 2% (4%) | -11.7 |
+| gatlinburg-1.0 | Ender 5 NG, duct off | 0% (18%) | 12% (58%) | 0/9, area 16% (52%) | -7.7 |
+| gatlinburg-1.0 | A350 module | 0% (1%) | 3% (19%) | 0/9, area 0% (1%) | -12.2 |
+| gatlinburg-1.5 | Ender 5 NG, duct on | 0% (0%) | 1% (8%) | 0/9, area 0% (2%) | -19.7 |
+| gatlinburg-1.5 | Ender 5 NG, duct off | 0% (1%) | 4% (19%) | 0/9, area 3% (13%) | -13.5 |
+| gatlinburg-1.5 | A350 module | 0% (0%) | 1% (8%) | 0/9, area 0% (0%) | -21.3 |
+| smokies-1.0 | Ender 5 NG, duct on | 0% (47%) | 22% (53%) | – | -9.1 |
+| smokies-1.0 | Ender 5 NG, duct off | 1% (85%) | 38% (89%) | – | -4.3 |
+| smokies-1.0 | A350 module | 0% (55%) | 24% (56%) | – | -7.6 |
+| smokies-1.5 | Ender 5 NG, duct on | 0% (7%) | 5% (10%) | – | -15.7 |
+| smokies-1.5 | Ender 5 NG, duct off | 0% (46%) | 20% (57%) | – | -8.5 |
+| smokies-1.5 | A350 module | 0% (11%) | 9% (22%) | – | -14.5 |
 
 The maps are in `docs/overprint/<tile>-<toolhead>.png`:
 
@@ -120,6 +182,10 @@ Reading the maps:
 - **On hills the nozzle cone is the most common culprit.** A film that follows a slope steeper than the cone (about 34°)
   has land above the nozzle on its uphill side. Next come the heater block and duct, wherever a valley wall rises
   within their reach.
+- **Creeks graze along their whole length.** Since terrainprint runs creeks along the valley floors (926ae20), almost
+  no creek passes the strict check: both banks rise right at the film's edge. Allowing a 0.5 mm graze brings the
+  Smokies' water from 1% to 85% (duct off). The previous, stretched elevation put many creeks on hillsides instead,
+  which is why its strict figures were higher (28%) and its graze figures lower (79%).
 - **The A350 module does about as well as the Ender 5 with its duct on,** that is, poorly on hills. Its estimated
   underside is low and wide.
 - **Exaggeration matters most.** Going from 1.0× to 1.5× roughly halves what passes on the Smokies tile.
@@ -128,7 +194,67 @@ Reading the maps:
 - **Every piece that fails anywhere has to be glued whole, or split.** So whole-piece pass rates are lower than the
   area shares.
 
-## How it would work
+## terrainprint's overprint export
+
+Three real exports (150 mm tiles at 1.0×, corrected elevation) from terrainprint: a flat town (augusta), hills
+(townsend) and a gorge (savage). A reduced copy of the first (a 24 mm window, all four parts, the same layout) is the
+test fixture `api/tests/fixtures/overprint-sample.3mf`.
+
+- **OrcaSlicer reads them.** The production engine (OrcaSlicer 2.3.2-dev) slices them as they are, with four
+  filaments: four parts at their true Z (on augusta the water's first layer prints at 3.2 mm, on land 3.0 mm high),
+  one tool per part in the file's extruder order. Kept at the file's own coordinates (`--arrange 0`, the tile at X/Y 0
+  to 150) Orca refused them ("no object is fully inside the print volume"); arranged, they slice. uckslice re-centres
+  the parts on the bed before slicing, so this doesn't matter here.
+- **The parts are clean.** Every overlay's underside lies on the land surface (median difference 0.00 mm; at most
+  1.2% of cells more than 0.1 mm below it, on townsend's water). Buildings are separate pieces (998 on augusta).
+- **Phased G-code, end to end** (read_parts, write_3mf, Orca, make_phased_program, Ender 5): 3 swaps each. The G-code
+  check agrees with the mesh check: on augusta every collision is the nozzle cone by at most 0.43 mm on water and
+  roads and 0.8 mm on buildings (with or without the duct); on townsend the duct (4.6 mm) with it on, the heater block
+  (1.7 mm) with it off.
+
+Share of each colour's first-layer positions the toolhead clears; in brackets with grazes of up to 0.5 mm allowed.
+Print order land, water, roads, buildings; each colour checked against everything before it.
+
+| export | toolhead | water | roads | buildings |
+|---|---|---|---|---|
+| augusta | Ender 5 NG, duct on | 81% (100%) | 96% (100%) | 47% (99%) |
+| augusta | Ender 5 NG, duct off | 81% (100%) | 96% (100%) | 47% (99%) |
+| augusta | A350 module | 81% (100%) | 96% (100%) | 46% (99%) |
+| townsend | Ender 5 NG, duct on | 0% (49%) | 38% (56%) | 10% (50%) |
+| townsend | Ender 5 NG, duct off | 1% (94%) | 58% (90%) | 28% (94%) |
+| townsend | A350 module | 1% (89%) | 45% (71%) | 14% (64%) |
+| savage | Ender 5 NG, duct on | 0% (65%) | 91% (100%) | 27% (100%) |
+| savage | Ender 5 NG, duct off | 0% (74%) | 91% (100%) | 27% (100%) |
+| savage | A350 module | 0% (66%) | 91% (100%) | 18% (100%) |
+
+- **Flat towns pass** once grazes are allowed. Strictly, every water piece and half the buildings fail by a few
+  tenths of a millimetre: the nozzle cone grazes a raised neighbour (a road film beside a building, a bank beside
+  the water).
+- **Hills need the duct off.** On townsend the duct decides: 49 to 56% with it on, about 90% with it off.
+- **The gorge fails for water,** as expected: about 70% at best, and the failures are the river itself. Its roads
+  and buildings, up on the rim, pass.
+
+### Buildings: every one separate, and buildings on slopes
+
+terrainprint keeps buildings narrower than 3 mm inside the land, as raised blocks of the land colour; only wider ones
+are separate parts. For overprinting, every building should be its own part (the grey colour): in its own colour
+phase a building doesn't collide with other buildings, because a phase prints all its pieces layer by layer, while a
+block joined to the land stands beside the roads and water as a hill does. Built both ways at 1.0× (every building
+wider than 0.8 mm separate, `buildings.minSeparateMm` 0.8):
+
+| tile | toolhead | roads, buildings joined | roads, buildings separate | buildings passed (separate) |
+|---|---|---|---|---|
+| beaufort-1.0 | Ender 5 NG, duct on | 86% (100%) | 93% (100%) | 24/66, area 30% (79%) |
+| gatlinburg-1.0 | Ender 5 NG, duct off | 12% (58%) | 15% (60%) | 18/158, area 18% (59%) |
+
+The denser and taller the buildings, the larger the gain: a tall block joined to the land is a hill to the duct. The
+overprint export now separates buildings down to about 0.8 mm.
+
+Buildings on sloped ground still graze: the land uphill stands above the building's first layer, within the nozzle
+cone's reach. A building's footprint cut level into the slope (a terrace as wide as the building plus about 1 mm)
+would cure it; so does allowing grazes.
+
+## How it works
 
 ### One slice, colour phases
 
@@ -145,13 +271,14 @@ together as one object, one part per colour, with each part assigned its own fil
 3. `make_phased_program()` reorders the program into phases: all of colour 1, one swap, all of colour 2, and so on.
    - Each overlay layer still lands exactly on the terrace the base left at that height, just later. Because the layer
      grid is shared, a non-flat underside needs no special handling.
-   - At a swap it lifts above the whole part, parks, and sends the printer's swap G-code.
+   - At a swap it lifts above the whole part, parks, and sends `FILAMENT_SWAP COLOR=<part>-<filament>` after a
+     `; OVERPRINT_SWAP <part> <filament>` comment (see "Using it").
    - It builds a height map of everything printed so far from the G-code itself, and checks every extrusion of the new
      phase against it.
    - It lifts every travel move that would cross the part.
    - It undoes the tool-change retraction where two chunks of one colour now follow each other.
-   - It drops Orca's `M104 … T1`. Klipper rejects `T1` on a printer with one extruder, which also breaks Orca's own
-     interleaved output on the Ender 5.
+   - It drops Orca's `M104 … T1` and the `T0` in the header. Klipper rejects tool numbers on a printer with one
+     extruder, which also breaks Orca's own interleaved output on the Ender 5.
 4. If a phase's report isn't `ok`, that colour can't go onto this part with this toolhead. The report names the
    region, the Z range, the G-code lines and the solid that hits.
 
@@ -192,23 +319,15 @@ If separate jobs are ever needed, the overlay job's start G-code must:
 `Envelope.safe_z()` gives that height. `shift_z()` and `printed_height()` cover the narrow case of a flat-bottomed
 overlay sliced on its own.
 
-### Printer side (not done: these touch uckprint's `printer.cfg`, not this repo)
+### Printer side
 
-The Ender 5's Klipper config has `[pause_resume]` but no `M600`. uckprint runs Klipper jobs through
-`virtual_sdcard`, so a `PAUSE` inside the file pauses the job natively, and uckprint shows the printer as paused and
-offers resume. A macro along these lines is needed:
-
-```
-[gcode_macro M600]
-description: Filament swap for overprinting: park, pause, keep everything on
-gcode:
-  SET_IDLE_TIMEOUT TIMEOUT=7200   ; keep the steppers (and the bed's Z) on during a long swap
-  SAVE_GCODE_STATE NAME=m600
-  PAUSE                           ; uckprint shows the job paused; resume there after loading and purging
-```
-
-The A350 runs Snapmaker's Marlin. Whether it honours `M600` hasn't been checked. If it ignores it, the swap is a pause
-from the touchscreen or from uckprint at that line. This must be checked before the first try.
+uckprint (0.7.0) defines the swap: `FILAMENT_SWAP COLOR=<name>` pauses the job, `job.filament_swap {color, index,
+count}` says what to load, a `job.filament_swap` event announces it, and the printer's `extrude` action works while
+paused. Klipper keeps the steppers on while paused, but its `[idle_timeout]` (1800 s in uckprint's `printer.cfg`)
+turns them off after 30 idle minutes, and then the Ender 5's bed can sink and Z is lost: each swap has to finish
+well within that time, or the swap macro must raise the timeout. The Ender 5's macros are pending deployment; until
+then uckprint refuses `FILAMENT_SWAP` there. The same line is used on the A350; how its Snapmaker firmware is driven
+for it is uckprint's side.
 
 ## A longer nozzle or a lower duct
 
@@ -218,24 +337,24 @@ included: block underside 7.5 mm, duct 7 mm. "Low duct" keeps the nozzle and put
 
 | tile | toolhead | water | roads | min clearance |
 |---|---|---|---|---|
-| beaufort-1.0 | Ender 5 NG, duct off | 100% (100%) | 85% (100%) | -0.5 |
-| beaufort-1.0 | Ender 5 NG, nozzle +3 mm | 100% (100%) | 85% (100%) | -0.5 |
-| beaufort-1.0 | Ender 5 NG, low duct (7 mm) | 100% (100%) | 85% (100%) | -0.5 |
-| beaufort-1.5 | Ender 5 NG, duct off | 99% (100%) | 85% (100%) | -0.7 |
-| beaufort-1.5 | Ender 5 NG, nozzle +3 mm | 99% (100%) | 85% (100%) | -0.7 |
-| beaufort-1.5 | Ender 5 NG, low duct (7 mm) | 99% (100%) | 85% (100%) | -0.7 |
-| gatlinburg-1.0 | Ender 5 NG, duct off | 10% (22%) | 11% (47%) | -8.2 |
-| gatlinburg-1.0 | Ender 5 NG, nozzle +3 mm | 1% (5%) | 7% (36%) | -10.4 |
-| gatlinburg-1.0 | Ender 5 NG, low duct (7 mm) | 3% (8%) | 8% (38%) | -8.5 |
-| gatlinburg-1.5 | Ender 5 NG, duct off | 0% (3%) | 5% (15%) | -13.4 |
-| gatlinburg-1.5 | Ender 5 NG, nozzle +3 mm | 0% (2%) | 3% (11%) | -19.2 |
-| gatlinburg-1.5 | Ender 5 NG, low duct (7 mm) | 0% (2%) | 4% (12%) | -16.3 |
-| smokies-1.0 | Ender 5 NG, duct off | 28% (79%) | 31% (86%) | -4.5 |
-| smokies-1.0 | Ender 5 NG, nozzle +3 mm | 25% (76%) | 25% (75%) | -6.8 |
-| smokies-1.0 | Ender 5 NG, low duct (7 mm) | 26% (77%) | 27% (79%) | -5.6 |
-| smokies-1.5 | Ender 5 NG, duct off | 14% (46%) | 14% (45%) | -9.1 |
-| smokies-1.5 | Ender 5 NG, nozzle +3 mm | 13% (47%) | 12% (39%) | -13.8 |
-| smokies-1.5 | Ender 5 NG, low duct (7 mm) | 11% (39%) | 13% (41%) | -11.9 |
+| beaufort-1.0 | Ender 5 NG, duct off | 96% (99%) | 86% (100%) | -0.7 |
+| beaufort-1.0 | Ender 5 NG, nozzle +3 mm | 96% (99%) | 86% (100%) | -0.7 |
+| beaufort-1.0 | Ender 5 NG, low duct (7 mm) | 96% (99%) | 86% (100%) | -0.7 |
+| beaufort-1.5 | Ender 5 NG, duct off | 96% (99%) | 86% (99%) | -0.9 |
+| beaufort-1.5 | Ender 5 NG, nozzle +3 mm | 96% (99%) | 86% (99%) | -0.9 |
+| beaufort-1.5 | Ender 5 NG, low duct (7 mm) | 96% (99%) | 86% (99%) | -0.9 |
+| gatlinburg-1.0 | Ender 5 NG, duct off | 0% (18%) | 12% (58%) | -7.7 |
+| gatlinburg-1.0 | Ender 5 NG, nozzle +3 mm | 0% (8%) | 7% (41%) | -8.7 |
+| gatlinburg-1.0 | Ender 5 NG, low duct (7 mm) | 0% (9%) | 10% (47%) | -7.7 |
+| gatlinburg-1.5 | Ender 5 NG, duct off | 0% (1%) | 4% (19%) | -13.5 |
+| gatlinburg-1.5 | Ender 5 NG, nozzle +3 mm | 0% (1%) | 2% (13%) | -16.7 |
+| gatlinburg-1.5 | Ender 5 NG, low duct (7 mm) | 0% (1%) | 3% (14%) | -14.9 |
+| smokies-1.0 | Ender 5 NG, duct off | 1% (85%) | 38% (89%) | -4.3 |
+| smokies-1.0 | Ender 5 NG, nozzle +3 mm | 1% (81%) | 31% (79%) | -6.1 |
+| smokies-1.0 | Ender 5 NG, low duct (7 mm) | 1% (82%) | 34% (83%) | -4.8 |
+| smokies-1.5 | Ender 5 NG, duct off | 0% (46%) | 20% (57%) | -8.5 |
+| smokies-1.5 | Ender 5 NG, nozzle +3 mm | 0% (44%) | 17% (50%) | -12.7 |
+| smokies-1.5 | Ender 5 NG, low duct (7 mm) | 0% (42%) | 19% (52%) | -10.8 |
 
 The flat margin needed beside a slope (mm, as in the verdict tables), for the Ender 5 NG.
 
@@ -264,8 +383,8 @@ Slope rising 20 mm:
 - **A longer nozzle lifts everything else.** It halves the margin on short rises: a 5 mm bank needs 2 to 8 mm instead
   of 20 to 30. Tall valley walls are still caught by the carriage and duct further out.
 - **The nozzle cone is unchanged by either.** On real tiles that is what fails most cells, so neither change does much
-  on hills: Smokies 1.0× water stays at about 25 to 28%. A longer nozzle can even lose a little, because of the duct
-  modelled with it.
+  on hills: Smokies 1.0× water stays at 81 to 85% with grazes allowed. A longer nozzle can even lose a little,
+  because of the duct modelled with it.
 - **What would really help on hills:**
   - less exaggeration;
   - the export chamfering the land along overlay edges, so the cone has room;
@@ -322,11 +441,11 @@ Swap counts are for a mountain tile 200 mm wide with about 50 mm of relief (the 
 
 Use **overprinting with the checker deciding piece by piece, and glue for the rest.**
 
-1. terrainprint emits an overprint variant: water and roads raised onto the surface (no pockets, clearance 0), and the
-   placed parts in one 3MF as parts of one object, one filament each. This is the input to step 2.
-2. uckslice slices that 3MF once, runs `make_phased_program()` with the printer's toolhead, and checks each colour.
-   Every overlay piece that passes stays in the phased program. Every piece that fails is moved into its own "print
-   separately" plate, with the tile keeping a pocket for it (today's insert/snap geometry).
+1. terrainprint emits the overprint variant (done: water and roads a film on the surface, one 3MF of the parts of one
+   object, one extruder each).
+2. uckslice slices that 3MF once, runs `make_phased_program()` with the printer's toolhead, and checks each colour
+   (done: the Overprint tab, the API and MCP tools). Pieces that collide are left out with `allow_partial`. Still to
+   do: give them back to terrainprint as a "print separately" plate, with the tile keeping a pocket for each.
 3. For mountain tiles nearly everything will fail on the Ender 5 as it is. Colour costs one glued insert plate per
    colour, as now. Removing the part-cooling duct for the overlay run would open up slopes to about 20°, but PLA
    overhangs then print without cooling. The overlays are flat films, so that matters little.
@@ -364,9 +483,10 @@ doesn't show the features.
 - **`make_phased_program`, `split_tools`, `lift_travels`.** The G-code generation described above.
 - **`presence` and `per_layer_swaps`.** Swap counts for the interleaved alternative.
 
-Speed: a 60 × 60 mm tile at 0.25 mm cells takes about 15 s, including parsing 33,000 lines, in this sandbox (gVisor).
-For a 200 mm tile, use 0.5 mm cells (the error is under one cell of slope), or move the dilation to C (scipy's
-`maximum_filter`) if the checker goes into the API.
+Speed (this sandbox, gVisor): a 60 × 60 mm tile at 0.25 mm cells takes about 15 s, including parsing 33,000 lines.
+A 150 mm export takes 3 to 5 minutes for three toolheads at 0.25 mm. The API's mesh check therefore runs on a 0.4 mm
+grid (coarser above 800 cells a side), a few seconds per colour; the G-code check in the slice job stays at 0.25 mm.
+Moving the dilation to C (scipy's `maximum_filter`) would make both fast.
 
 ## Orca experiments (OrcaSlicer 2.3.2-dev, production image)
 
@@ -378,6 +498,8 @@ For a 200 mm tile, use 0.5 mm cells (the error is under one cell of slope), or m
 | same, with the composed filament profiles as they are | first fails with `filament_is_support's count 1 not equal to filament_colour's size 2`. Fixed by adding `"filament_is_support": ["0"]` to each filament file (compose.py should emit it) |
 | Orca's interleaved output on a one-extruder Klipper printer | contains `M104 S210 T1` (preheat of the next filament), which Klipper rejects. `make_phased_program` strips it |
 | default `retract_length_toolchange` | 10 mm at every tool change (more than the NG's 1.5 mm limit, see `printers/ender5/machine.json`). Set it to the normal retraction |
+| a multi-filament slice's header | selects the first filament with `T0` (single-colour slices don't), which Klipper rejects. `make_phased_program` drops it |
+| terrainprint's export as it is, `--arrange 0` | refused: "no object is fully inside the print volume". Arranged, it slices with all four parts at their true Z. uckslice re-centres the parts itself |
 
 Post-processing a flat-bottomed overlay sliced on its own (`shift_z`) works only for pocket floors. Every overlay
 that follows the land (raised roads, water films) needs the one-object slice.
@@ -434,19 +556,14 @@ Enter them with `TOOLHEADS["ender5"].with_solid(name, …, measured=True)`, or e
 
 ## Next steps
 
-1. Take the measurements. Download the NG STEP file and check the values against it.
-2. In terrainprint (a separate repo): an "overprint" output with raised water and roads, clearance 0, and one 3MF of
-   the placed parts as parts of one object.
-3. Real tiles are done (above). Next: split the failing pieces into glue plates automatically, and make the export
-   chamfer the edges the nozzle only grazes.
-4. In uckprint's Ender 5 `printer.cfg`: an `M600` macro (above), and a decision on `idle_timeout`. Find out how the
-   A350 firmware treats `M600`.
-5. Profiles: add `filament_is_support` to the composed filaments, and an overprint machine overlay with
-   `change_filament_gcode`, `retract_length_toolchange` and `interface_shells`.
-6. A first real test on a small flat tile: a 40 mm square with a raised lake. Check the bond, the drag at the shore,
-   and Z after the swap.
-7. Only then, an API route: upload a multi-part 3MF, get a phased program and a report.
+1. Take the toolhead measurements. Download the NG STEP file and check the values against it.
+2. uckprint: deploy the Ender 5's swap macros (pending the owner's OK); decide on `idle_timeout` during a swap.
+3. A first real test on a small flat tile: a 40 mm square with a raised lake. Check the bond, the drag at the shore,
+   the 0.5 mm graze allowance, and Z after the swap.
+4. Give the pieces `allow_partial` leaves out back to terrainprint as a "print separately" plate.
+5. terrainprint: terrace buildings on slopes; keep films about 1 mm clear of buildings (see the buildings section).
+6. Faster checks (a C dilation), so the web check can run on the 0.25 mm grid.
 
-Running the prototype: tests with `pytest tests/test_overprint.py` in the API image. To try a real slice, compose the
-profiles, add the three machine/process keys above, slice a `write_3mf` file with two `--load-filaments`, and pass the
-G-code to `make_phased_program(text, TOOLHEADS["ender5"], "ender5")`.
+Running it: tests with `pytest tests/test_overprint.py tests/test_overprint_api.py` in the API image. The research
+scripts `docs/overprint/build.mts` and `analyse.py` rebuild the real tiles and maps; run `build.mts` against
+terrainprint 926ae20 or later.
