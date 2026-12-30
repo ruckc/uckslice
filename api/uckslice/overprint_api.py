@@ -357,60 +357,110 @@ def r_create(body: OverprintBody, request: Request):
     return {**st.job_view(st, jid), "check": res}
 
 
+MAX_RESLICES = 2  # allow_partial: slices again without the pieces the G-code check found colliding, at most this often
+
+
+def _hard(regions: list, graze: float) -> list:
+    return [g for g in regions if not (g.culprit in NOZZLE and g.worst >= -graze)]
+
+
+def _drop_hit_pieces(model: Path, hits: dict[str, list], rec: dict) -> bool:
+    """allow_partial after the G-code check: rewrite the job's 3MF without the pieces whose X/Y box meets a colliding
+    region (bed coordinates, as the slice). Returns whether anything was left out."""
+    parts = op.read_parts(model.read_bytes())
+    kept, changed = [], False
+    for k, part in enumerate(parts):
+        boxes = hits.get(part.name) or []
+        if not boxes:
+            kept.append((part.name, part.tris))
+            continue
+        keep = []
+        for n, piece in enumerate(op.pieces(part.tris), 1):
+            v = piece.reshape(-1, 3)
+            lo, hi = v.min(0), v.max(0)
+            if any(g.x_min <= hi[0] + 0.5 and g.x_max >= lo[0] - 0.5 and g.y_min <= hi[1] + 0.5 and
+                   g.y_max >= lo[1] - 0.5 for g in boxes):
+                off = rec.get("offset_mm") or [0, 0, 0]
+                rec["dropped"].append({"part": part.name, "piece": n, "after": "gcode",
+                                       "x_min": round(float(lo[0] - off[0]), 2), "y_min": round(float(lo[1] - off[1]), 2),
+                                       "x_max": round(float(hi[0] - off[0]), 2), "y_max": round(float(hi[1] - off[1]), 2),
+                                       "worst_mm": round(min(g.worst for g in boxes), 2)})
+                changed = True
+            else:
+                keep.append(piece)
+        if keep:
+            kept.append((part.name, np.concatenate(keep)))
+    if changed:
+        rec["colours"] = [c for c in rec["colours"] if c["part"] in {n for n, _ in kept}]
+        order = {c["part"]: k for k, c in enumerate(rec["colours"], 1)}
+        op.write_3mf(model, [(n, t, order[n]) for n, t in kept if n in order], name=model.stem)
+    return changed
+
+
 def process(q, job: dict):
     """The slice worker's part (jobs.JobQueue): slice all parts with one filament per slot, turn the G-code into colour
-    phases and check every overlay phase from the G-code. Returns (settings_sha256, SliceResult), or None after
-    failing the job."""
+    phases and check every overlay phase from the G-code. With allow_partial, pieces that collide there are left out
+    and the parts sliced again. Returns (settings_sha256, SliceResult), or None after failing the job."""
     from .engine.base import SliceError, SliceRequest
     from .profiles import ProfileError, deep_merge
 
     jid = job["id"]
     rec = json.loads(job["overprint"])
-    colours = rec["colours"]
-    try:
-        profs = [q.profiles.resolve(job["printer"], job["nozzle"], c["filament"], False) for c in colours]
-    except ProfileError as e:
-        return q._fail(jid, str(e))
-    prof = profs[0]
+    graze = float(rec.get("graze_mm", GRAZE_MM))
     job_dir = q.data_dir / "jobs" / str(jid)
-    req = SliceRequest(Path(job["model_path"]), job_dir / "out", prof, dict(SLICE_OVERRIDES), keep_position=True,
-                       extra_filaments=[p.filament for p in profs[1:]])
-    settings_sha = catalog.write_settings(job_dir, prof.machine, deep_merge(prof.process, SLICE_OVERRIDES),
-                                          prof.filament)
-    (job_dir / "filaments.json").write_text(json.dumps([p.filament for p in profs]))
-    try:
-        res = q.engine.slice(req)
-    except SliceError as e:
-        return q._fail(jid, str(e))
-    try:
-        th = toolhead_for(job["printer"], rec.get("toolhead") or {})
-        text = res.gcode_path.read_text()
-        present = op.split_tools(text).tools()
-        order = [k for k in range(len(colours)) if k in present]
-        labels = {k: (c["part"], c["filament"]) for k, c in enumerate(colours)}
-        phased, phases = op.make_phased_program(text, th, job["printer"], order=order, labels=labels,
-                                                line_width=float(job["nozzle"]) * 1.125)
-    except HTTPException as e:
-        return q._fail(jid, str(e.detail))
-    except (ValueError, StopIteration, OSError) as e:
-        return q._fail(jid, f"cannot turn the slice into colour phases: {e or type(e).__name__}")
-    views, bad = [], []
-    for ph in phases:
-        c = colours[ph.tool]
-        v = {"part": c["part"], "filament": c["filament"], "layers": ph.layers, "lifted_travels": ph.lifted,
-             "ok": True, "min_clearance_mm": None, "regions": []}
-        if ph.report is not None:
-            r = ph.report
-            graze = float(rec.get("graze_mm", GRAZE_MM))
-            hard = [g for g in r.regions if not (g.culprit in NOZZLE and g.worst >= -graze)]
-            v.update(ok=not hard, grazes=len(r.regions) - len(hard),
-                     min_clearance_mm=round(r.min_clearance, 2) if math.isfinite(r.min_clearance) else None,
-                     regions=[{**_region(g, c["part"], 0), "lines": list(g.lines)} for g in hard[:MAX_REGIONS]])
-            if hard:
-                bad.append(f"{c['part']}: " + "; ".join(g.describe() for g in hard[:5]))
-        views.append(v)
-    rec["phases"] = views
-    rec["swaps"] = sum(1 for ln in phased.splitlines() if ln.startswith(op.SWAP_COMMAND + " "))
+    model = Path(job["model_path"])
+    for attempt in range(MAX_RESLICES + 1):
+        colours = rec["colours"]
+        try:
+            profs = [q.profiles.resolve(job["printer"], job["nozzle"], c["filament"], False) for c in colours]
+        except ProfileError as e:
+            return q._fail(jid, str(e))
+        prof = profs[0]
+        req = SliceRequest(model, job_dir / "out", prof, dict(SLICE_OVERRIDES), keep_position=True,
+                           extra_filaments=[p.filament for p in profs[1:]])
+        settings_sha = catalog.write_settings(job_dir, prof.machine, deep_merge(prof.process, SLICE_OVERRIDES),
+                                              prof.filament)
+        (job_dir / "filaments.json").write_text(json.dumps([p.filament for p in profs]))
+        for old in (job_dir / "out").glob("*.gcode"):
+            old.unlink()
+        try:
+            res = q.engine.slice(req)
+        except SliceError as e:
+            return q._fail(jid, str(e))
+        try:
+            th = toolhead_for(job["printer"], rec.get("toolhead") or {})
+            text = res.gcode_path.read_text()
+            present = op.split_tools(text).tools()
+            order = [k for k in range(len(colours)) if k in present]
+            labels = {k: (c["part"], c["filament"]) for k, c in enumerate(colours)}
+            phased, phases = op.make_phased_program(text, th, job["printer"], order=order, labels=labels,
+                                                    line_width=float(job["nozzle"]) * 1.125)
+        except HTTPException as e:
+            return q._fail(jid, str(e.detail))
+        except (ValueError, StopIteration, OSError) as e:
+            return q._fail(jid, f"cannot turn the slice into colour phases: {e or type(e).__name__}")
+        views, bad, hits = [], [], {}
+        for ph in phases:
+            c = colours[ph.tool]
+            v = {"part": c["part"], "filament": c["filament"], "layers": ph.layers, "lifted_travels": ph.lifted,
+                 "ok": True, "min_clearance_mm": None, "regions": []}
+            if ph.report is not None:
+                r = ph.report
+                hard = _hard(r.regions, graze)
+                v.update(ok=not hard, grazes=len(r.regions) - len(hard),
+                         min_clearance_mm=round(r.min_clearance, 2) if math.isfinite(r.min_clearance) else None,
+                         regions=[{**_region(g, c["part"], 0), "lines": list(g.lines)} for g in hard[:MAX_REGIONS]])
+                if hard:
+                    bad.append(f"{c['part']}: " + "; ".join(g.describe() for g in hard[:5]))
+                    hits[c["part"]] = hard
+            views.append(v)
+        rec["phases"] = views
+        rec["swaps"] = sum(1 for ln in phased.splitlines() if ln.startswith(op.SWAP_COMMAND + " "))
+        if not bad or not rec.get("allow_partial") or attempt == MAX_RESLICES:
+            break
+        if not _drop_hit_pieces(model, hits, rec) or len(rec["colours"]) < 2:
+            break
+        log.info("overprint job %d: G-code check found collisions; slicing again without those pieces", jid)
     q.db.execute("UPDATE jobs SET overprint=? WHERE id=?", (json.dumps(rec), jid))
     if bad:
         return q._fail(jid, "the G-code check found collisions (print those pieces separately): " + " | ".join(bad))

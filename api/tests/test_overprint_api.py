@@ -210,3 +210,21 @@ def test_terrainprint_export_check(rc):
     strict = rc.post("/api/overprint/check", json={**body(m["id"]), "colours": cols, "graze_mm": 0}).json()
     # without grazes allowed, more pieces fail (film edges graze their neighbours)
     assert sum(p["failing_pieces"] for p in strict["phases"]) >= sum(p["failing_pieces"] for p in res["phases"])
+
+
+def test_partial_drops_pieces_the_gcode_check_hits(tmp_path, tile):
+    """allow_partial after the G-code check: the piece under a colliding region leaves the job's 3MF."""
+    model = tmp_path / "job.3mf"
+    model.write_bytes(tile)
+    rec = {"colours": [{"part": "land", "filament": "pla"}, {"part": "water", "filament": "petg"},
+                       {"part": "roads", "filament": "pla"}], "dropped": [], "offset_mm": [0, 0, 0]}
+    river = op.Region(21.6, 12, 22.9, 48, 5.2, 5.2, -14.3, "heater_block", 10)
+    assert overprint_api._drop_hit_pieces(model, {"water": [river]}, rec)
+    parts = {p.name: p for p in op.read_parts(model.read_bytes())}
+    assert len(op.pieces(parts["water"].tris)) == 1 and set(parts) == {"land", "water", "roads"}
+    assert rec["dropped"][0]["part"] == "water" and rec["dropped"][0]["after"] == "gcode"
+    # a colour with nothing left goes, and the extruder numbers close up
+    roads = op.Region(140, 5, 150, 55, 5.2, 5.2, -2, "duct", 10)
+    assert overprint_api._drop_hit_pieces(model, {"roads": [roads]}, rec)
+    assert [c["part"] for c in rec["colours"]] == ["land", "water"]
+    assert [(p.name, p.extruder) for p in op.read_parts(model.read_bytes())] == [("land", 1), ("water", 2)]
