@@ -46,13 +46,87 @@ Margins are in mm (`>50` means more than 50 mm). The rule of thumb that follows 
 - **Steep banks:** wherever the land at an overlay's edge is steeper than the nozzle cone (about 34° for an MK8
   nozzle), the nozzle drags along the bank. It drags along a vertical-walled pocket too (see "Pockets" below).
 
-**A tile like the default one fails.** That tile is the Great Smoky Mountains at 1:45,000, 1.5× exaggeration, with
-about 50 mm of relief. Rivers and roads there run in valleys whose sides are 20 to 45° on the model, so every river,
-almost every road and the shores of the lakes collide. On flat ground overprinting works: coastal plains, river
-deltas, the Midwest, and towns on a valley floor, at 1 to 1.5× exaggeration. There the checker passes and the colours
-cost 3 swaps instead of hundreds.
+**On real tiles (next section) the default tile mostly fails, and a flat coastal town passes.** The default tile is
+the Great Smoky Mountains at 1:45,000, 30 mm of relief at 1.5×. With the duct on, about 1% of its water area and 3%
+of its roads pass; at 1.0× with the duct off, 28% of water and 31% of roads pass, or about 80% if the export
+chamfers the edges the nozzle only grazes. Beaufort, NC (flat, coastal) passes everywhere on both printers, with
+those chamfers. Gatlinburg (a town in a narrow mountain valley, 1:15,000) fails almost completely.
 
 **So the checker should decide piece by piece:** overprint the pieces that pass, glue the rest.
+
+## Real tiles
+
+Tiles built with terrainprint's own pipeline: its `Builder` run under Node from the unmodified source, USGS 3DEP
+elevation, OpenStreetMap features, 200 mm wide, 0.5 mm surface spacing, water and streams in insert mode, streets
+in inlay mode, buildings separate. They were then turned into the overprint variant this needs, which terrainprint
+doesn't export yet:
+
+- each pocket filled to the surface;
+- water and roads become a 0.6 mm film on the surface;
+- buildings stand on the ground with no socket.
+
+The checks run at 0.25 mm cells, in print order: water onto the land, roads onto land and water, buildings onto all
+of it. Each overlay cell's first layer is checked against the envelope of what is already there. Scripts:
+`docs/overprint/build.mts` (Node, builds a tile) and `docs/overprint/analyse.py` (checks and maps).
+
+| tile | where | width | relief at 1.0× / 1.5× |
+|---|---|---|---|
+| smokies | the default area, Great Smoky Mountains (35.653, −83.815) | 9 km (1:45,000) | 21 / 30 mm |
+| gatlinburg | Gatlinburg, TN, a town in a narrow valley (35.714, −83.510) | 3 km (1:15,000) | 27 / 40 mm |
+| beaufort | Beaufort, NC, a flat coastal town (34.718, −76.664) | 3 km (1:15,000) | 3 / 3 mm |
+
+The table gives the share that passes. The figure in brackets also counts cells where only the nozzle grazes an edge
+by up to 0.5 mm; a small chamfer in the export would cure those (see "Pockets"). Road shares are by area, which tracks
+length because a road keeps its width. Buildings are counted as whole buildings passed out of all. terrainprint keeps
+buildings under 3 mm inside the land, so few are separate at these scales, and the Smokies tile has none. The last
+column is the minimum clearance over all overlays, in mm; negative means a collision that deep.
+
+| tile | toolhead | water | roads | buildings (whole) | min clearance |
+|---|---|---|---|---|---|
+| beaufort-1.0 | Ender 5 NG, duct on | 100% (100%) | 85% (100%) | 1/1, area 72% (100%) | -0.5 |
+| beaufort-1.0 | Ender 5 NG, duct off | 100% (100%) | 85% (100%) | 1/1, area 72% (100%) | -0.5 |
+| beaufort-1.0 | A350 module | 100% (100%) | 85% (100%) | 1/1, area 71% (100%) | -0.5 |
+| beaufort-1.5 | Ender 5 NG, duct on | 99% (100%) | 85% (100%) | 1/1, area 72% (100%) | -0.7 |
+| beaufort-1.5 | Ender 5 NG, duct off | 99% (100%) | 85% (100%) | 1/1, area 72% (100%) | -0.7 |
+| beaufort-1.5 | A350 module | 99% (100%) | 85% (100%) | 1/1, area 70% (100%) | -0.7 |
+| gatlinburg-1.0 | Ender 5 NG, duct on | 0% (3%) | 4% (17%) | 0/9, area 0% (0%) | -13.4 |
+| gatlinburg-1.0 | Ender 5 NG, duct off | 10% (22%) | 11% (47%) | 0/9, area 7% (30%) | -8.2 |
+| gatlinburg-1.0 | A350 module | 0% (3%) | 3% (17%) | 0/9, area 0% (0%) | -12.0 |
+| gatlinburg-1.5 | Ender 5 NG, duct on | 0% (0%) | 1% (7%) | 0/9, area 0% (0%) | -22.2 |
+| gatlinburg-1.5 | Ender 5 NG, duct off | 0% (3%) | 5% (15%) | 0/9, area 0% (2%) | -13.4 |
+| gatlinburg-1.5 | A350 module | 0% (0%) | 1% (5%) | 0/9, area 0% (0%) | -21.2 |
+| smokies-1.0 | Ender 5 NG, duct on | 18% (52%) | 17% (51%) | – | -9.8 |
+| smokies-1.0 | Ender 5 NG, duct off | 28% (79%) | 31% (86%) | – | -4.5 |
+| smokies-1.0 | A350 module | 20% (59%) | 17% (54%) | – | -8.5 |
+| smokies-1.5 | Ender 5 NG, duct on | 1% (4%) | 3% (14%) | – | -16.8 |
+| smokies-1.5 | Ender 5 NG, duct off | 14% (46%) | 14% (45%) | – | -9.1 |
+| smokies-1.5 | A350 module | 1% (8%) | 5% (17%) | – | -15.8 |
+
+The maps are in `docs/overprint/<tile>-<toolhead>.png`:
+
+- **Colours:** green = can overprint, yellow-green = the nozzle grazes an edge by up to 0.5 mm, other colours = must
+  be glued, coloured by the toolhead part that hits.
+- **Toolheads:** `ender5-duct`, `ender5-noduct`, `a350`.
+- **Tiles:** `smokies-1.0`, `smokies-1.5`, `gatlinburg-1.0`, `gatlinburg-1.5`, `beaufort-1.0`, `beaufort-1.5`.
+
+For example, [Smokies 1.0×, duct off](overprint/smokies-1.0-ender5-noduct.png) and
+[Beaufort 1.0×, duct on](overprint/beaufort-1.0-ender5-duct.png).
+
+Reading the maps:
+
+- **Flat ground passes with any toolhead.** What remains in Beaufort is the nozzle grazing raised buildings (the small
+  ones joined to the land) and the bank where land meets water. Both are curable with chamfers, or by printing
+  buildings last.
+- **On hills the nozzle cone is the most common culprit.** A film that follows a slope steeper than the cone (about 34°)
+  has land above the nozzle on its uphill side. Next come the heater block and duct, wherever a valley wall rises
+  within their reach.
+- **The A350 module does about as well as the Ender 5 with its duct on,** that is, poorly on hills. Its estimated
+  underside is low and wide.
+- **Exaggeration matters most.** Going from 1.0× to 1.5× roughly halves what passes on the Smokies tile.
+- **Gatlinburg fails at either exaggeration.** At 1:15,000 a valley town gets the same vertical scale per millimetre
+  of map as a much steeper landscape.
+- **Every piece that fails anywhere has to be glued whole, or split.** So whole-piece pass rates are lower than the
+  area shares.
 
 ## How it would work
 
@@ -135,6 +209,73 @@ gcode:
 
 The A350 runs Snapmaker's Marlin. Whether it honours `M600` hasn't been checked. If it ignores it, the swap is a pause
 from the touchscreen or from uckprint at that line. This must be checked before the first try.
+
+## A longer nozzle or a lower duct
+
+Same tiles and checks, Ender 5 NG variants. "Nozzle +3 mm" raises everything above the nozzle cone by 3 mm, duct
+included: block underside 7.5 mm, duct 7 mm. "Low duct" keeps the nozzle and puts the duct's lowest point at 7 mm,
+20 mm out. Both are hypothetical.
+
+| tile | toolhead | water | roads | min clearance |
+|---|---|---|---|---|
+| beaufort-1.0 | Ender 5 NG, duct off | 100% (100%) | 85% (100%) | -0.5 |
+| beaufort-1.0 | Ender 5 NG, nozzle +3 mm | 100% (100%) | 85% (100%) | -0.5 |
+| beaufort-1.0 | Ender 5 NG, low duct (7 mm) | 100% (100%) | 85% (100%) | -0.5 |
+| beaufort-1.5 | Ender 5 NG, duct off | 99% (100%) | 85% (100%) | -0.7 |
+| beaufort-1.5 | Ender 5 NG, nozzle +3 mm | 99% (100%) | 85% (100%) | -0.7 |
+| beaufort-1.5 | Ender 5 NG, low duct (7 mm) | 99% (100%) | 85% (100%) | -0.7 |
+| gatlinburg-1.0 | Ender 5 NG, duct off | 10% (22%) | 11% (47%) | -8.2 |
+| gatlinburg-1.0 | Ender 5 NG, nozzle +3 mm | 1% (5%) | 7% (36%) | -10.4 |
+| gatlinburg-1.0 | Ender 5 NG, low duct (7 mm) | 3% (8%) | 8% (38%) | -8.5 |
+| gatlinburg-1.5 | Ender 5 NG, duct off | 0% (3%) | 5% (15%) | -13.4 |
+| gatlinburg-1.5 | Ender 5 NG, nozzle +3 mm | 0% (2%) | 3% (11%) | -19.2 |
+| gatlinburg-1.5 | Ender 5 NG, low duct (7 mm) | 0% (2%) | 4% (12%) | -16.3 |
+| smokies-1.0 | Ender 5 NG, duct off | 28% (79%) | 31% (86%) | -4.5 |
+| smokies-1.0 | Ender 5 NG, nozzle +3 mm | 25% (76%) | 25% (75%) | -6.8 |
+| smokies-1.0 | Ender 5 NG, low duct (7 mm) | 26% (77%) | 27% (79%) | -5.6 |
+| smokies-1.5 | Ender 5 NG, duct off | 14% (46%) | 14% (45%) | -9.1 |
+| smokies-1.5 | Ender 5 NG, nozzle +3 mm | 13% (47%) | 12% (39%) | -13.8 |
+| smokies-1.5 | Ender 5 NG, low duct (7 mm) | 11% (39%) | 13% (41%) | -11.9 |
+
+The flat margin needed beside a slope (mm, as in the verdict tables), for the Ender 5 NG.
+
+Slope rising 5 mm:
+
+| toolhead | 5° | 10° | 15° | 20° | 30° | 45° | 60° | 90° |
+|---|---|---|---|---|---|---|---|---|
+| as it is | 0 | 2 | 12 | 16 | 20 | 25 | 25 | 30 |
+| nozzle +3 mm | 0 | 1 | 1 | 1 | 2 | 4 | 4 | 8 |
+| low duct (7 mm) | 0 | 1 | 1 | 1 | 4 | 8 | 12 | 12 |
+| low duct + nozzle +3 mm | 0 | 1 | 1 | 1 | 2 | 4 | 4 | 8 |
+| duct off | 0 | 1 | 1 | 1 | 4 | 8 | 12 | 12 |
+
+Slope rising 20 mm:
+
+| toolhead | 5° | 10° | 15° | 20° | 30° | 45° | 60° | 90° |
+|---|---|---|---|---|---|---|---|---|
+| as it is | 0 | 2 | 12 | 16 | 20 | 25 | 30 | 40 |
+| nozzle +3 mm | 0 | 1 | 1 | 8 | 16 | 20 | 25 | 40 |
+| low duct (7 mm) | 0 | 1 | 1 | 1 | 12 | 25 | 30 | 40 |
+| low duct + nozzle +3 mm | 0 | 1 | 1 | 1 | 4 | 20 | 25 | 40 |
+| duct off | 0 | 1 | 1 | 1 | 12 | 25 | 30 | 40 |
+
+- **A lower duct helps about as much as removing it.** Below 7 mm the heater block (4.5 mm) becomes the limit, so a
+  low-profile duct keeps part cooling for the base and costs nothing in reach.
+- **A longer nozzle lifts everything else.** It halves the margin on short rises: a 5 mm bank needs 2 to 8 mm instead
+  of 20 to 30. Tall valley walls are still caught by the carriage and duct further out.
+- **The nozzle cone is unchanged by either.** On real tiles that is what fails most cells, so neither change does much
+  on hills: Smokies 1.0× water stays at about 25 to 28%. A longer nozzle can even lose a little, because of the duct
+  modelled with it.
+- **What would really help on hills:**
+  - less exaggeration;
+  - the export chamfering the land along overlay edges, so the cone has room;
+  - a nozzle with a slimmer, steeper tip (a smaller flat, a narrower cone).
+
+  The cone dimensions are among the measurements below.
+- **Availability of a longer MK8 nozzle:** I found no MK8 nozzle sold 3 mm longer for an MK8 block. The thread is
+  M6 × 1.0, and Volcano-length M6 nozzles exist for Volcano blocks. In a 10 mm MK8 block such a nozzle would protrude
+  about 8 mm, with an unheated tip, and the nozzle must still seat against the heat break inside the block. Treat it
+  as an experiment.
 
 ## Physics
 
@@ -296,8 +437,8 @@ Enter them with `TOOLHEADS["ender5"].with_solid(name, …, measured=True)`, or e
 1. Take the measurements. Download the NG STEP file and check the values against it.
 2. In terrainprint (a separate repo): an "overprint" output with raised water and roads, clearance 0, and one 3MF of
    the placed parts as parts of one object.
-3. Run `check_overlay_mesh` on a real exported tile (land + water + roads + buildings) to get a pass/fail map. Then
-   split the failing pieces into glue plates.
+3. Real tiles are done (above). Next: split the failing pieces into glue plates automatically, and make the export
+   chamfer the edges the nozzle only grazes.
 4. In uckprint's Ender 5 `printer.cfg`: an `M600` macro (above), and a decision on `idle_timeout`. Find out how the
    A350 firmware treats `M600`.
 5. Profiles: add `filament_is_support` to the composed filaments, and an overprint machine overlay with
