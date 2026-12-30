@@ -1207,7 +1207,10 @@ def make_phased_program(gcode: str, toolhead: Toolhead, printer: str = "ender5",
     ys = [m.y1 for m in all_moves if m.extruding] + [m.y0 for m in all_moves if m.extruding]
     frame = on_bed if on_bed is not None else HeightMap.grid(min(xs) - 2, min(ys) - 2, max(xs) + 2, max(ys) + 2, res)
     park = PARK.get(printer, (5.0, 5.0))
-    out = list(sl.header)
+    # no tool numbers on a one-hotend printer: Klipper has no T0/T1 commands (Orca selects the first filament in the
+    # header of a multi-filament slice); the marker is Orca's change_filament_gcode
+    marker = TOOLCHANGE_MARKER.split(" [")[0]
+    out = [ln for ln in sl.header if not re.fullmatch(r"T\d+", ln.strip()) and not ln.startswith(marker)]
     phases: list[Phase] = []
     printed: list[str] = []  # everything printed so far (for the height map of the part)
     for p, tool in enumerate(tools):

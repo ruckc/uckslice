@@ -1,5 +1,6 @@
 """Overprinting prototype: toolhead collision checks against a part already on the bed (docs/overprint.md)."""
 import math
+import re
 
 import numpy as np
 import pytest
@@ -270,7 +271,7 @@ def test_split_tools_and_phases():
     before = "\n".join(lines[:swap])
     after = "\n".join(lines[swap:])
     assert "X101.4" in before and "X22" not in before and "X22.4" in after
-    assert "T1" not in text and " T1" not in text  # no tool numbers on a one-hotend printer
+    assert "T1" not in text and not any(re.fullmatch(r"T\d+", ln) for ln in lines)  # one hotend: no tool numbers
     assert "OVERPRINT_TOOLCHANGE" not in text and "preheat" not in text
     # the tool-change retraction of layer 1's base chunk is undone when its next chunk follows directly
     assert "overprint: already retracted" in before
