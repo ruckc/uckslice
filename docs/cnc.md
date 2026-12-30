@@ -33,7 +33,7 @@ A file is refused (422 with the list of errors) when it has:
 - a move below the stock's bottom (`-stock z`): declare thicker stock for a through-cut allowance;
 - feed moves with the spindle on outside the declared stock footprint (declare stock including any margin for
   cutting around a part);
-- an X/Y extent larger than the CNC work area.
+- an X/Y extent larger than the CNC work area, or a cut deeper than its limit (`cnc.max_depth_mm`, A350: 20 mm).
 
 uckprint (v0.6.0) checks G28, G53, the spindle, the dwell and the depth again on upload.
 

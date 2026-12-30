@@ -94,7 +94,9 @@ def analyze(st, body: PreviewBody, keep_segments: bool = False) -> tuple[dict, P
     p = _printer(st, body.printer)
     m, f = _model(st, body.model_id)
     stock = cnc.Stock(**body.stock_mm.model_dump()) if body.stock_mm else None
-    res = cnc.analyze(_text(f), area(p), stock, body.origin, keep_segments=keep_segments)
+    depth = (p.get("cnc") or {}).get("max_depth_mm")
+    res = cnc.analyze(_text(f), area(p), stock, body.origin, keep_segments=keep_segments,
+                      max_depth=float(depth) if depth else None)
     if res.tool_header and res.tool_header != "cnc":
         res.errors.insert(0, f"the file's ;tool: header says {res.tool_header!r}, not cnc")
     return m, f, res

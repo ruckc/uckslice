@@ -139,7 +139,7 @@ def _arc_points(p0, p1, center, cw: bool, steps_per_mm: float = 1.0):
 
 def analyze(text: str, area: tuple[float, float] | None, stock: Stock | None = None,
             origin: str = "stock-top-center", clearance: float = 1.0,
-            keep_segments: bool = False) -> Result:
+            keep_segments: bool = False, max_depth: float | None = None) -> Result:
     if origin not in ORIGINS:
         raise ValueError(f"origin must be one of {', '.join(ORIGINS)}")
     res = Result()
@@ -323,6 +323,9 @@ def analyze(text: str, area: tuple[float, float] | None, stock: Stock | None = N
             err.add("area", f"the toolpath is {w:.1f} x {h:.1f} mm, larger than the CNC work area "
                             f"{area[0]:g} x {area[1]:g} mm")
     cb = res.cut_bounds
+    if max_depth and b and b["z"][0] < top - max_depth - 1e-6:
+        err.add("max depth", f"moves reach Z {b['z'][0]:g}, deeper than this machine's CNC limit of "
+                             f"{max_depth:g} mm below the stock top")
     if stock and b:
         if b["z"][0] < top - stock.z - 1e-6:
             err.add("spoilboard", f"moves reach Z {b['z'][0]:g}, below the stock's bottom (Z {top - stock.z:g}): "

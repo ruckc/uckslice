@@ -12,4 +12,5 @@ printers:
     # toolheads it can take (default [fdm]); laser jobs need "laser", CNC jobs "cnc". uckprint detects the mounted one.
     tools: [fdm, laser, cnc]
     laser: {area: {x: 320, y: 350}}  # work area (mm); a design larger than this is refused
-    cnc: {area: {x: 320, y: 350}}  # CNC work area (mm): a toolpath wider or deeper than this is refused
+    # CNC work area (mm) and deepest cut below the stock top (uckprint max_depth_mm): larger toolpaths are refused
+    cnc: {area: {x: 320, y: 350}, max_depth_mm: 20}

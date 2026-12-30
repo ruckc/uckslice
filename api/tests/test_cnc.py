@@ -74,6 +74,12 @@ def test_size_stock_and_origin():
         cnc.analyze(GOOD, AREA, STOCK, "stock-bottom-center")
 
 
+def test_machine_depth_limit():
+    deep = GOOD.replace("G1 Z-2 F150", "G1 Z-21 F150")
+    assert any("CNC limit of 20 mm" in x for x in errs(deep, stock=cnc.Stock(100, 80, 30), max_depth=20))
+    assert not errs(GOOD, max_depth=20)
+
+
 def test_inches_relative_and_comments():
     inch = "G20\nG90\nG0 Z0.2 (lift)\nG0 X1 Y1 ; to start\nM3 P50\nG4 P2000\nG1 Z-0.04 F6\nG91\nG1 X1 F30\nG90\nG0 Z0.2\nM5\n"
     r = cnc.analyze(inch, AREA, cnc.Stock(100, 100, 10), "stock-top-front-left")
