@@ -10,6 +10,8 @@
     "#FCE94F"
   ],
   "use_relative_e_distances": "1",
+  "_change_filament_note": "Only a marker at a filament change: overprinting (docs/overprint.md) turns a multi-colour slice into colour phases and writes the swap itself. Single-colour slices never change filament.",
+  "change_filament_gcode": "; OVERPRINT_TOOLCHANGE [next_extruder]",
   "layer_change_gcode": "G92 E0",
   "nozzle_type": [
     "undefine"
@@ -44,7 +46,6 @@
     "0",
     "0"
   ],
-  "change_filament_gcode": "M600",
   "machine_pause_gcode": "M601",
   "before_layer_change_gcode": "",
   "support_chamber_temp_control": "0",

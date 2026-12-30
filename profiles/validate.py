@@ -135,6 +135,13 @@ def check_combo(printer, nozzle, fil, brick):
         err(f"{tag}: _limits.retract_max_mm {lim.get('retract_max_mm')} != {r['max_retract']}")
     if fnum(m["retraction_length"][0]) > r["max_retract"]:
         err(f"{tag}: retraction_length > {r['max_retract']}")
+    # a filament change (overprinting) retracts by this much; Orca's default is 10 mm
+    if fnum(m.get("retract_length_toolchange", ["10"])[0]) > r["max_retract"]:
+        err(f"{tag}: retract_length_toolchange > {r['max_retract']}")
+    if "OVERPRINT_TOOLCHANGE" not in m.get("change_filament_gcode", ""):
+        err(f"{tag}: change_filament_gcode must be the overprint marker (docs/overprint.md)")
+    if f.get("filament_is_support") != ["0"]:
+        err(f"{tag}: filament_is_support must be ['0'] (Orca refuses a multi-filament slice without it)")
     if r["max_accel"]:
         for k in ("machine_max_acceleration_x", "machine_max_acceleration_y", "machine_max_acceleration_extruding", "machine_max_acceleration_travel"):
             if any(fnum(x) > r["max_accel"] for x in m[k]):
