@@ -309,7 +309,7 @@ Slope rising 20 mm:
 
 ## Alternatives
 
-Swap counts are for a default-like tile: 200 mm wide, about 50 mm of relief, 0.2 mm layers, so about 250 layers.
+Swap counts are for a mountain tile 200 mm wide with about 50 mm of relief (the real default tile has 30 mm at 1.5×, so about 150 layers and proportionally fewer swaps), 0.2 mm layers, so about 250 layers.
 
 | approach | manual swaps per tile | collision risk | finish | work by hand |
 |---|---|---|---|---|
