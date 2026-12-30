@@ -22,7 +22,7 @@ def test_status_ok(client, uckprint):
     assert r["temperatures"]["bed"]["target"] == 60.0
     assert r["progress"] == {"percent": 42.0, "print_time_s": 300, "time_left_s": 600, "layer": 7, "z_mm": 1.6}
     assert r["current_job"] == {"file": "cube.gcode", "uckprint_job_id": "j_9", "state": "printing",
-                                "uckslice_job_id": "12"}
+                                "uckslice_job_id": "12", "filament_swap": None}
     assert r["camera_ids"] == ["ender5-cam"] and r["queue"]["length"] == 1
 
 
