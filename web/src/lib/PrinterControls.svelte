@@ -3,6 +3,7 @@
 		Button,
 		Card,
 		Checkbox,
+		Dialog,
 		NumberInput,
 		SegmentedControl,
 		Slider,
@@ -99,6 +100,15 @@
 		} finally {
 			busy = false;
 		}
+	}
+	// CNC: homing clears the work origin (uckprint sends G92 for Set origin), so ask first
+	let homeAsk = $state<{ label: string; axes: ('x' | 'y' | 'z')[] } | null>(null);
+	let homeOpen = $state(false);
+	function home(label: string, axes: ('x' | 'y' | 'z')[]) {
+		if (toolhead === 'cnc') {
+			homeAsk = { label, axes };
+			homeOpen = true;
+		} else void send(label, { action: 'home', axes });
 	}
 	const jog = (axis: 'x' | 'y' | 'z', dir: 1 | -1) => {
 		const d = Number(step) * dir;
@@ -316,7 +326,7 @@
 						icon="home"
 						aria-label="Home X and Y"
 						disabled={!canMove}
-						onclick={() => send('Home X Y', { action: 'home', axes: ['x', 'y'] })}
+						onclick={() => home('Home X Y', ['x', 'y'])}
 					/>
 					<Button
 						icon="arrow-right"
@@ -354,7 +364,7 @@
 						variant="tonal"
 						icon="home"
 						disabled={!canMove}
-						onclick={() => send('Home all', { action: 'home', axes: [] })}
+						onclick={() => home('Home all', [])}
 					>
 						Home all
 					</Button>
@@ -363,7 +373,7 @@
 							size="sm"
 							variant="minimal"
 							disabled={!canMove}
-							onclick={() => send(`Home ${a.toUpperCase()}`, { action: 'home', axes: [a] })}
+							onclick={() => home(`Home ${a.toUpperCase()}`, [a])}
 						>
 							Home {a.toUpperCase()}
 						</Button>
@@ -378,6 +388,30 @@
 					</Button>
 				</div>
 			</div>
+			{#if toolhead === 'cnc'}
+				<div class="homes" data-testid="work-origin">
+					<Button
+						size="sm"
+						variant="tonal"
+						disabled={!canMove}
+						onclick={() => send('Set Z origin', { action: 'set_work_origin', axes: ['z'] })}
+					>
+						Set Z origin here
+					</Button>
+					<Button
+						size="sm"
+						variant="minimal"
+						disabled={!canMove}
+						onclick={() => send('Set X/Y origin', { action: 'set_work_origin', axes: ['x', 'y'] })}
+					>
+						Set X/Y origin here
+					</Button>
+				</div>
+				<p class="muted small">
+					CNC: jog the bit to the stock top and set Z there after every bit change; set X/Y once per
+					part. Homing clears the origin.
+				</p>
+			{/if}
 			<p class="muted small">After motors off or a restart, home before moving.</p>
 		</section>
 
@@ -505,6 +539,26 @@
 		</details>
 	{/if}
 </Card>
+
+<Dialog bind:open={homeOpen} title="Home with the CNC module?" size="sm">
+	<p>
+		Homing clears the work origin. Set X/Y and Z again afterwards before releasing a job, and never
+		home between the files of one part.
+	</p>
+	{#snippet footer()}
+		<Button variant="minimal" onclick={() => (homeOpen = false)}>Cancel</Button>
+		<Button
+			intent="warning"
+			icon="home"
+			onclick={() => {
+				homeOpen = false;
+				if (homeAsk) void send(homeAsk.label, { action: 'home', axes: homeAsk.axes });
+			}}
+		>
+			Home anyway
+		</Button>
+	{/snippet}
+</Dialog>
 
 <style>
 	.head,

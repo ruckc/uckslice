@@ -5,6 +5,8 @@ export type PrinterInfo = {
 	id: string;
 	name: string;
 	nozzles: string[];
+	/** toolheads it takes (fdm, laser, cnc) */
+	tools?: string[];
 	/** what this printer last printed (else last sliced for it) */
 	last_filament?: string | null;
 };
@@ -39,6 +41,9 @@ export type Readiness = {
 	state: 'needs_reset' | 'ready';
 	filament: string | null;
 	nozzle: string | null;
+	/** laser/CNC: the declared toolhead, and for CNC the fitted bit */
+	tool?: 'fdm' | 'laser' | 'cnc' | null;
+	bit?: { type: string; diameter_mm: number } | null;
 	reason: string | null;
 	confirmed_at: string | null;
 	confirmed_by: string | null;
@@ -110,7 +115,8 @@ export type ControlAction =
 	| { action: 'move'; x?: number; y?: number; z?: number; speed_mm_s?: number }
 	| { action: 'extrude'; length_mm: number; speed_mm_s?: number }
 	| { action: 'fan'; speed: number }
-	| { action: 'light'; on: boolean; brightness?: number; color?: string };
+	| { action: 'light'; on: boolean; brightness?: number; color?: string }
+	| { action: 'set_work_origin'; axes: ('x' | 'y' | 'z')[] };
 const post = <T>(url: string, body?: unknown) =>
 	json<T>(url, {
 		method: 'POST',
@@ -167,7 +173,14 @@ export const operatorApi = {
 	readiness: (id: string) => json<Readiness>(`/api/printers/${id}/readiness`),
 	setReadiness: (
 		id: string,
-		body: { state: string; filament?: string; nozzle?: string; reason?: string }
+		body: {
+			state: string;
+			tool?: 'fdm' | 'laser' | 'cnc';
+			filament?: string;
+			nozzle?: string;
+			bit?: { type: 'flat' | 'ball' | 'v'; diameter_mm: number };
+			reason?: string;
+		}
 	) =>
 		json<Readiness>(`/api/printers/${id}/readiness`, {
 			method: 'PUT',

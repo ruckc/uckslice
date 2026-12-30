@@ -183,7 +183,8 @@ class FakeUckprint:
         b = json.loads(request.content)
         r = self.readiness[pid]
         if b["state"] == "ready":
-            r.update(state="ready", filament=b["filament"], nozzle=b["nozzle"], reason=None,
+            r.update(state="ready", filament=b.get("filament"), nozzle=b.get("nozzle"), tool=b.get("tool", "fdm"),
+                     bit=b.get("bit"), reason=None,
                      confirmed_by=request.headers.get("x-uckprint-actor"), confirmed_at="2026-12-22T12:00:00Z")
         else:
             r.update(state="needs_reset", reason=b.get("reason"))

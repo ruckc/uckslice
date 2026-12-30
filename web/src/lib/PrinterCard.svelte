@@ -5,7 +5,9 @@
 		Card,
 		Checkbox,
 		ConfirmPopover,
+		NumberInput,
 		ProgressBar,
+		SegmentedControl,
 		Select,
 		toasts
 	} from '@ruckc/truss-ui';
@@ -72,12 +74,34 @@
 		return poll(refresh, 5000);
 	});
 
+	// laser/CNC printers: which toolhead is declared (defaults to the one uckprint detects), and for CNC the bit
+	const tools = $derived((printer.tools ?? ['fdm']) as ('fdm' | 'laser' | 'cnc')[]);
+	const detected = $derived(
+		(status?.available
+			? (status as { toolhead?: { tool?: string } | null }).toolhead?.tool
+			: null) as 'fdm' | 'laser' | 'cnc' | null | undefined
+	);
+	let tool = $state<'fdm' | 'laser' | 'cnc' | null>(null);
+	const declTool = $derived(tool ?? (detected && tools.includes(detected) ? detected : 'fdm'));
+	let bitType = $state<'flat' | 'ball' | 'v'>('flat');
+	let bitDia = $state<number | null>(3.175);
+	const canReady = $derived(
+		clear && (declTool === 'fdm' ? !!filament && !!nozzle : declTool === 'laser' || !!bitDia)
+	);
+
 	async function markReady() {
-		if (!clear || !filament || !nozzle) return;
+		if (!canReady) return;
 		busy = true;
 		error = '';
 		try {
-			readiness = await operatorApi.setReadiness(printer.id, { state: 'ready', filament, nozzle });
+			readiness = await operatorApi.setReadiness(
+				printer.id,
+				declTool === 'fdm'
+					? { state: 'ready', filament: filament!, nozzle: nozzle! }
+					: declTool === 'cnc'
+						? { state: 'ready', tool: 'cnc', bit: { type: bitType, diameter_mm: bitDia! } }
+						: { state: 'ready', tool: 'laser' }
+			);
 			clear = false;
 			toasts.success(`${printer.name} marked ready`);
 			onchange();
@@ -290,9 +314,17 @@
 		<!-- only while idle: during a print uckprint already counts the bed as not clear for the next job -->
 		<details class="readiness">
 			<summary>
-				Loaded: {readiness.filament?.toUpperCase() ?? 'nothing declared'}{readiness.nozzle
-					? ` · ${readiness.nozzle} mm`
-					: ''} · {ready ? 'bed confirmed clear' : 'bed not confirmed'}
+				{#if readiness.tool === 'cnc'}
+					CNC: {readiness.bit
+						? `${readiness.bit.type} bit ${readiness.bit.diameter_mm} mm`
+						: 'no bit declared'}
+				{:else if readiness.tool === 'laser'}
+					Laser
+				{:else}
+					Loaded: {readiness.filament?.toUpperCase() ?? 'nothing declared'}{readiness.nozzle
+						? ` · ${readiness.nozzle} mm`
+						: ''}
+				{/if} · {ready ? 'bed confirmed clear' : 'bed not confirmed'}
 			</summary>
 			<form
 				class="form"
@@ -305,22 +337,52 @@
 					Only needed for jobs started from elsewhere (e.g. Claude): Print and Start next confirm
 					this for you.
 				</p>
-				<Checkbox label="Bed is clear" bind:checked={clear} />
-				<Select
-					label="Filament loaded"
-					options={filaments.map((f) => ({ value: f, label: filamentLabel(f) }))}
-					bind:value={filament}
+				{#if tools.length > 1}
+					<SegmentedControl
+						label="Toolhead"
+						size="sm"
+						options={tools.map((t) => ({
+							value: t,
+							label: t === 'fdm' ? 'Print head' : t === 'cnc' ? 'CNC' : 'Laser'
+						}))}
+						value={declTool}
+						onchange={(v) => (tool = v as 'fdm' | 'laser' | 'cnc')}
+					/>
+				{/if}
+				<Checkbox
+					label={declTool === 'fdm' ? 'Bed is clear' : 'Work area is clear and the origin is set'}
+					bind:checked={clear}
 				/>
-				<Select
-					label="Nozzle installed"
-					options={printer.nozzles.map((n) => ({ value: n, label: `${n} mm` }))}
-					bind:value={nozzle}
-				/>
+				{#if declTool === 'fdm'}
+					<Select
+						label="Filament loaded"
+						options={filaments.map((f) => ({ value: f, label: filamentLabel(f) }))}
+						bind:value={filament}
+					/>
+					<Select
+						label="Nozzle installed"
+						options={printer.nozzles.map((n) => ({ value: n, label: `${n} mm` }))}
+						bind:value={nozzle}
+					/>
+				{:else if declTool === 'cnc'}
+					<p class="note">The bit fitted now: a job made for another bit won't start.</p>
+					<div class="bit">
+						<Select
+							label="Bit"
+							options={[
+								{ value: 'flat', label: 'Flat end mill' },
+								{ value: 'ball', label: 'Ball nose' },
+								{ value: 'v', label: 'V bit' }
+							]}
+							value={bitType}
+							onchange={(v: string | null) => (bitType = (v ?? 'flat') as 'flat' | 'ball' | 'v')}
+						/>
+						<NumberInput label="Diameter (mm)" min={0.1} max={25} step={0.1} bind:value={bitDia} />
+					</div>
+				{/if}
 				{#if error}<p class="warn" role="alert">{error}</p>{/if}
 				<div class="actions">
-					<Button type="submit" intent="primary" disabled={busy || !clear || !filament || !nozzle}>
-						Mark ready
-					</Button>
+					<Button type="submit" intent="primary" disabled={busy || !canReady}>Mark ready</Button>
 					<Button type="button" variant="minimal" disabled={busy || !ready} onclick={needsReset}>
 						Not ready
 					</Button>
@@ -333,6 +395,11 @@
 <style>
 	.camera {
 		position: relative;
+	}
+	.bit {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+		gap: 0.5rem;
 	}
 	/* over the camera image's top-right corner */
 	.light-ctl {

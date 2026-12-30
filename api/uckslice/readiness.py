@@ -6,8 +6,10 @@ the printer back to `needs_reset` when a print ends. uckslice proxies it for its
 operator requests (what the model asked a human to do), which uckprint knows nothing about.
 
 Import-safe: call `bind(db)` once (done by the app lifespan), then create_request anywhere."""
+from typing import Literal
+
 from fastapi import APIRouter, HTTPException, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from .auth import identity
 from .uckprint import Uckprint, UckprintError
@@ -57,10 +59,17 @@ def resolve_open(printer_id: str, db=None) -> None:
 router = APIRouter(tags=["readiness"])
 
 
+class Bit(BaseModel):
+    type: Literal["flat", "ball", "v"]
+    diameter_mm: float = Field(gt=0, le=25)
+
+
 class ReadinessBody(BaseModel):
     state: str  # needs_reset | ready
-    filament: str | None = None
-    nozzle: str | None = None
+    tool: Literal["fdm", "laser", "cnc"] = "fdm"
+    filament: str | None = None  # fdm
+    nozzle: str | None = None  # fdm
+    bit: Bit | None = None  # cnc: the bit fitted; a job made for another one won't start
     reason: str | None = None
 
 
@@ -86,6 +95,14 @@ def put(pid: str, body: ReadinessBody, request: Request):
     st = request.app.state
     if body.state == "needs_reset":
         upd = {"state": "needs_reset", "reason": body.reason or "set by operator"}
+    elif body.state == "ready" and body.tool != "fdm":
+        if body.tool not in (st.printers[pid].get("tools") or ["fdm"]):
+            raise HTTPException(422, f"{st.printers[pid]['name']} has no {body.tool} toolhead")
+        upd = {"state": "ready", "tool": body.tool}
+        if body.tool == "cnc":
+            if body.bit is None:
+                raise HTTPException(422, "ready with the CNC toolhead requires the bit (type and diameter)")
+            upd["bit"] = body.bit.model_dump()
     elif body.state == "ready":
         if not body.filament or not body.nozzle:
             raise HTTPException(422, "ready requires filament and nozzle")

@@ -65,7 +65,15 @@ class Light(BaseModel):
     color: str = Field("#ffffff", pattern=r"^#[0-9a-fA-F]{6}$")
 
 
-Control = Annotated[Union[Home, SetTemp, Simple, Move, Extrude, Fan, Light], Field(discriminator="action")]
+class SetWorkOrigin(BaseModel):
+    """CNC: make the tool's current position the work origin on these axes (uckprint sends G92; refused while a job
+    runs or is paused). Touch off Z after a bit change; X/Y stay put between the files of one part."""
+    action: Literal["set_work_origin"]
+    axes: list[Literal["x", "y", "z"]] = Field(default_factory=lambda: ["z"], min_length=1)
+
+
+Control = Annotated[Union[Home, SetTemp, Simple, Move, Extrude, Fan, Light, SetWorkOrigin],
+                    Field(discriminator="action")]
 
 
 class Gcode(BaseModel):

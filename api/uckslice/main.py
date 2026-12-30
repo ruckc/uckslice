@@ -66,6 +66,10 @@ BLOCKED = {  # uckprint's blocked_reason for a queued job that is not starting y
     "printer_busy": "the printer is busy with another job",
     "printer_offline": "the printer is offline",
     "queue_paused": "the printer's queue is paused",
+    "tool_mismatch": "the mounted toolhead or the declared bit doesn't match this job",
+    "door_open": "the enclosure door is open",
+    "sequence_order": "an earlier file of this part hasn't finished yet",
+    "sequence_in_progress": "another part's files are part-way through: finish or cancel them first",
 }
 
 

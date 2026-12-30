@@ -150,3 +150,20 @@ def test_mcp_cnc_tools(rc):
     with pytest.raises(ToolError, match="CNC file"):
         call(rc.app, "submit_slice_job", printer="a350", nozzle="0.4", filament="pla", brick_layers=False,
              model_id=m["id"])
+
+
+def test_cnc_readiness_work_origin_and_blocked_reasons(rc, uckprint):
+    url = "/api/printers/a350/readiness"
+    assert rc.put(url, json={"state": "ready", "tool": "cnc"}).status_code == 422  # the bit is required
+    r = rc.put(url, json={"state": "ready", "tool": "cnc", "bit": {"type": "flat", "diameter_mm": 3.175}})
+    assert r.status_code == 200, r.text
+    assert uckprint.readiness["a350"]["tool"] == "cnc" and uckprint.readiness["a350"]["bit"]["diameter_mm"] == 3.175
+    assert rc.put("/api/printers/ender5/readiness", json={"state": "ready", "tool": "cnc",
+                                                          "bit": {"type": "flat", "diameter_mm": 3}}).status_code == 422
+    # plain FDM readiness still needs filament and nozzle
+    assert rc.put(url, json={"state": "ready"}).status_code == 422
+    assert rc.post("/api/printers/a350/control", json={"action": "set_work_origin"}).status_code == 202
+    assert uckprint.controls[-1] == ("a350", {"action": "set_work_origin", "axes": ["z"]})
+    assert rc.post("/api/printers/a350/control", json={"action": "set_work_origin", "axes": []}).status_code == 422
+    from uckslice.main import print_message
+    assert "earlier file" in print_message("queued", None, "sequence_order", {}, "A350")
