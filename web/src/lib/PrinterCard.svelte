@@ -2,6 +2,7 @@
 	import {
 		Badge,
 		Button,
+		Callout,
 		Card,
 		Checkbox,
 		ConfirmPopover,
@@ -140,6 +141,8 @@
 		!!status?.available && ['printing', 'pausing'].includes(status.state ?? '')
 	);
 	const paused = $derived(!!status?.available && status.state === 'paused');
+	// an overprint job waits for the next colour (uckprint >= 0.7)
+	const swap = $derived(status?.available ? (status.current_job.filament_swap ?? null) : null);
 	/** connected and doing nothing: the only time the bed can be confirmed or the next job started */
 	const idle = $derived(
 		!!status?.available && status.connection === 'connected' && status.state === 'idle'
@@ -236,6 +239,32 @@
 						: ''}
 				</span>
 			</div>
+			{#if swap && paused}
+				<Callout
+					intent="warning"
+					title={`Load ${swap.color} (swap ${swap.index} of ${swap.count})`}
+				>
+					<p class="swap">
+						Unload the filament, load {swap.color} and purge it with Extrude until it runs clean, then
+						Resume.{link ? '' : ' Extrude is in Controls below.'}
+					</p>
+					<div class="row">
+						{#if link}
+							<Button size="sm" variant="tonal" href={`/printers/${printer.id}`}>Extrude…</Button>
+						{/if}
+						<Button
+							intent="primary"
+							icon="play"
+							size="sm"
+							disabled={busy}
+							data-testid="swap-resume"
+							onclick={() => act('resume')}
+						>
+							Resume
+						</Button>
+					</div>
+				</Callout>
+			{/if}
 			{#if status.progress.percent != null || printing || paused}
 				<div class="job">
 					<span class="bar">
@@ -393,6 +422,14 @@
 </Card>
 
 <style>
+	.swap {
+		margin: 0 0 0.5rem;
+	}
+	.swap + .row {
+		display: flex;
+		gap: 0.5rem;
+		justify-content: flex-end;
+	}
 	.camera {
 		position: relative;
 	}

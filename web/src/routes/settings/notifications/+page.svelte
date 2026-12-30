@@ -20,6 +20,7 @@
 		{ key: 'slice_failed', label: 'Slice failed' },
 		{ key: 'needs_reset', label: 'Printer needs reset (clear the bed)' },
 		{ key: 'operator_action_requested', label: 'Operator action requested (load filament, etc.)' },
+		{ key: 'filament_swap', label: 'Filament swap (overprinting: load the next colour)' },
 		{ key: 'print_started', label: 'Print started' },
 		{ key: 'print_paused', label: 'Print paused' },
 		{ key: 'print_resumed', label: 'Print resumed' },

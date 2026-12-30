@@ -19,7 +19,13 @@ export type PrinterStatus =
 			state: string;
 			error: string | null;
 			temperatures: Record<string, { actual: number | null; target: number | null }>;
-			current_job: { file: string | null; state: string | null; uckslice_job_id: string | null };
+			current_job: {
+				file: string | null;
+				state: string | null;
+				uckslice_job_id: string | null;
+				/** waiting at an overprint colour swap (uckprint >= 0.7), else null */
+				filament_swap?: FilamentSwap | null;
+			};
 			progress: {
 				percent: number | null;
 				print_time_s: number | null;
@@ -35,6 +41,8 @@ export type PrinterStatus =
 			timelapse_supported?: boolean;
 			light?: LightState | null;
 	  };
+/** an overprint job waits for the next colour: COLOR, and which swap of how many */
+export type FilamentSwap = { color: string; index: number; count: number };
 export type LightState = { on: boolean; brightness: number; color: string };
 export type Readiness = {
 	printer_id: string;

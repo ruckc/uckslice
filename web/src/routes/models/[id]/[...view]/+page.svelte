@@ -8,16 +8,21 @@
 	import SliceWorkspace from '../../../../lib/model/SliceWorkspace.svelte';
 	import LaserWorkspace from '../../../../lib/model/LaserWorkspace.svelte';
 	import CncWorkspace from '../../../../lib/model/CncWorkspace.svelte';
+	import OverprintWorkspace from '../../../../lib/model/OverprintWorkspace.svelte';
+	import { overprintParts, type OverprintPart } from '../../../../lib/overprint';
 	import ModelDetails from '../../../../lib/model/ModelDetails.svelte';
 
 	/** A catalog model's one page. Paths (one route, so the page and its 3D bed stay put while the view changes):
 	 *   /models/<id>             the workspace: slice a 3D model, or make a laser job from a design
 	 *   /models/<id>/jobs/<job>  the workspace with one of its slices: status, G-code, sending to a printer
 	 *   /models/<id>/details     name, folder, tags, notes, G-code versions, prints
+	 *   /models/<id>/overprint   a multi-part 3MF printed colour after colour (overprint jobs open here too)
 	 * The old /models/<id>/slice and /models/<id>/laser go to the workspace; /jobs/<job> comes here. */
 	const id = $derived(page.params.id ?? '');
 	const parts = $derived((page.params.view ?? '').split('/').filter(Boolean));
-	const tab = $derived(parts[0] === 'details' ? 'details' : 'work');
+	const tab = $derived(
+		parts[0] === 'details' ? 'details' : parts[0] === 'overprint' ? 'overprint' : 'work'
+	);
 	const jobId = $derived(parts[0] === 'jobs' && /^\d+$/.test(parts[1] ?? '') ? parts[1] : null);
 
 	let m = $state<ModelDetail | null>(null);
@@ -34,7 +39,7 @@
 		const p = parts;
 		const known =
 			p.length === 0 ||
-			(p.length === 1 && p[0] === 'details') ||
+			(p.length === 1 && (p[0] === 'details' || p[0] === 'overprint')) ||
 			(p.length === 2 && p[0] === 'jobs' && /^\d+$/.test(p[1]));
 		if (!known) void goto(`/models/${id}`, { replaceState: true });
 	});
@@ -55,6 +60,25 @@
 	$effect(() => {
 		api.printers().then((r) => (printers = r.data));
 	});
+	// a multi-part 3MF (terrainprint's overprint export): its parts, for the Overprint tab
+	let opParts = $state<OverprintPart[]>([]);
+	let opKey = '';
+	$effect(() => {
+		const cur = m;
+		if (!cur || cur.kind !== 'mesh') return;
+		const key = `${cur.id}:${cur.sha256}`;
+		if (opKey === key) return;
+		opKey = key;
+		opParts = [];
+		void overprintParts(cur).then((p) => {
+			if (opKey === key) opParts = p;
+		});
+	});
+	// an overprint job (/models/<id>/jobs/<job>) shows in the Overprint workspace
+	const overprintView = $derived(
+		tab === 'overprint' ||
+			(tab === 'work' && !!(job as (ApiJob & { overprint?: unknown }) | null)?.overprint)
+	);
 	// the mesh for the bed (STEP/AMF arrive as STL); a rename or a new version doesn't reload it unless the file changed
 	$effect(() => {
 		const cur = m;
@@ -118,6 +142,7 @@
 	]);
 	const tabs = $derived([
 		{ id: 'work', label: m?.kind === 'mesh' ? 'Slice' : m?.kind === 'cnc' ? 'CNC' : 'Laser' },
+		...(opParts.length ? [{ id: 'overprint', label: 'Overprint' }] : []),
 		{ id: 'details', label: 'Details' }
 	]);
 	const subtitle = $derived(
@@ -126,7 +151,7 @@
 	// the Slice/Laser tab returns to the slice that was open
 	let workPath = $state('');
 	$effect(() => {
-		if (tab === 'work') workPath = page.url.pathname;
+		if (tab === 'work' && !overprintView) workPath = page.url.pathname;
 	});
 	const workspace = {
 		onsliced: (jid: number) => {
@@ -154,22 +179,33 @@
 		<Breadcrumbs items={crumbs} />
 		<Tabs
 			{tabs}
-			value={tab}
+			value={overprintView ? 'overprint' : tab}
 			label="Model"
 			panel={false}
 			onchange={(t) =>
 				goto(
 					t === 'details'
 						? `/models/${id}/details`
-						: workPath.startsWith(`/models/${id}/`) || workPath === `/models/${id}`
-							? workPath
-							: `/models/${id}`
+						: t === 'overprint'
+							? `/models/${id}/overprint`
+							: workPath.startsWith(`/models/${id}/`) || workPath === `/models/${id}`
+								? workPath
+								: `/models/${id}`
 				)}
 		/>
 		<div class="body">
 			{#if m}
 				{#if tab === 'details'}
 					<ModelDetails model={m} {printers} onchange={load} />
+				{:else if overprintView}
+					<OverprintWorkspace
+						model={m}
+						parts={opParts}
+						{printers}
+						{job}
+						{...workspace}
+						onclose={() => void goto(`/models/${id}/overprint`)}
+					/>
 				{:else if m.kind === 'mesh'}
 					<SliceWorkspace model={m} {file} {fileError} {printers} {job} {gcode} {...workspace} />
 				{:else if m.kind === 'cnc'}

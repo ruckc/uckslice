@@ -8,6 +8,7 @@
 	import { BENCH_NAMES } from '../benchmarks';
 	import { fmtDuration, type LaserRun } from '../laser';
 	import type { CncRecord } from '../cnc';
+	import type { OverprintRecord } from '../overprint';
 	import { fmtTime } from '../catalog';
 
 	/** One slice (or laser job) of a model, shown in the model's workspace: status, what it was made with, sending it
@@ -37,6 +38,9 @@
 			? ` · part ${cncRun.sequence.index + 1} of ${cncRun.sequence.count}` +
 					(cncRun.sequence.label ? ` (${cncRun.sequence.label})` : '')
 			: ''
+	);
+	const overprint = $derived(
+		(job as ApiJob & { overprint?: OverprintRecord | null }).overprint ?? null
 	);
 	const laserRun = $derived(
 		(job as ApiJob & { tool?: string }).tool === 'laser'
@@ -85,7 +89,10 @@
 
 <section class="job" aria-label={`Job ${job.id}`}>
 	<div class="head">
-		<strong>{cncRun ? 'CNC job' : laserRun ? 'Laser job' : 'Slice'} {job.id}</strong>
+		<strong>
+			{cncRun ? 'CNC job' : laserRun ? 'Laser job' : overprint ? 'Overprint' : 'Slice'}
+			{job.id}
+		</strong>
 		<Badge intent={statusIntent}>{job.status}</Badge>
 		{#if job.send_status}
 			<Badge
@@ -130,6 +137,35 @@
 			Placed with the design's {laserRun.anchor === 'center' ? 'center' : 'bottom-left corner'} on the
 			work origin: set the origin and the focus at the machine before releasing it.
 		</p>
+	{/if}
+	{#if overprint?.colours}
+		<div class="plan" data-testid="overprint-plan">
+			<p>
+				Colours in order: {overprint.colours
+					.map((c) => `${c.part} (${c.filament.toUpperCase()})`)
+					.join(' → ')}{overprint.toolhead.duct ? '' : ' · duct off'}
+			</p>
+			<p class="muted">
+				{overprint.colours.length - 1} filament swap{overprint.colours.length === 2 ? '' : 's'}: the
+				printer parks above the part and pauses; load the next colour, purge it with Extrude, then
+				Resume.{overprint.dropped.length
+					? ` ${overprint.dropped.length} colliding piece${overprint.dropped.length === 1 ? ' is' : 's are'} left out: print them separately and glue them in place.`
+					: ''}
+			</p>
+			{#if overprint.phases}
+				<ul>
+					{#each overprint.phases as ph (ph.part)}
+						<li>
+							{ph.part}: {ph.layers} layers{ph.lifted_travels
+								? `, ${ph.lifted_travels} travels lifted over the part`
+								: ''}{ph.min_clearance_mm != null
+								? `, least clearance ${ph.min_clearance_mm.toFixed(2)} mm`
+								: ''}
+						</li>
+					{/each}
+				</ul>
+			{/if}
+		</div>
 	{/if}
 	{#if cncRun}
 		<p class="muted" data-testid="cnc-run">
@@ -200,8 +236,14 @@
 		align-items: center;
 		margin: 0;
 	}
-	.bench p {
+	.bench p,
+	.plan p {
 		margin: 0;
+	}
+	.plan ul {
+		margin: 0.2rem 0 0;
+		padding-left: 1.1rem;
+		font-size: 0.85em;
 	}
 	.bench table {
 		border-collapse: collapse;

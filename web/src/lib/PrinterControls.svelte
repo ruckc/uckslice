@@ -64,6 +64,9 @@
 	);
 	const errored = $derived(!!live && (live.state === 'error' || live.connection === 'error'));
 	const canMove = $derived(connected && !jobRunning && !busy);
+	// paused at an overprint colour swap: uckprint allows extruding (load and purge), not moving or homing
+	const atSwap = $derived(!!live?.current_job?.filament_swap && live?.state === 'paused');
+	const canExtrude = $derived(canMove || (connected && atSwap && !busy));
 	const toolhead = $derived(
 		(live as { toolhead?: { tool?: string } | null } | null)?.toolhead?.tool ?? 'fdm'
 	);
@@ -429,7 +432,7 @@
 						size="sm"
 						variant="tonal"
 						icon="arrow-down"
-						disabled={!canMove || !hotEnough}
+						disabled={!canExtrude || !hotEnough}
 						disabledReason={hotEnough ? undefined : `Nozzle below ${info?.extrude_min_c ?? 170}°C`}
 						onclick={() =>
 							send(`Extrude ${length} mm`, { action: 'extrude', length_mm: Number(length) })}
@@ -441,7 +444,7 @@
 						size="sm"
 						variant="tonal"
 						icon="arrow-up"
-						disabled={!canMove || !hotEnough}
+						disabled={!canExtrude || !hotEnough}
 						disabledReason={hotEnough ? undefined : `Nozzle below ${info?.extrude_min_c ?? 170}°C`}
 						onclick={() =>
 							send(`Retract ${retractMax} mm`, { action: 'extrude', length_mm: -retractMax })}
@@ -452,7 +455,7 @@
 						size="sm"
 						variant="tonal"
 						icon="upload"
-						disabled={!canMove || !hotEnough}
+						disabled={!canExtrude || !hotEnough}
 						disabledReason={hotEnough
 							? undefined
 							: `Heat the nozzle to at least ${info?.extrude_min_c ?? 170}°C`}
