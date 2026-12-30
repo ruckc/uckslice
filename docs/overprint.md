@@ -104,7 +104,7 @@ column is the minimum clearance over all overlays, in mm; negative means a colli
 
 The maps are in `docs/overprint/<tile>-<toolhead>.png`:
 
-- **Colours:** green = can overprint, yellow-green = the nozzle grazes an edge by up to 0.5 mm, other colours = must
+- **Colours:** green = can overprint, cyan = the nozzle grazes an edge by up to 0.5 mm, other colours = must
   be glued, coloured by the toolhead part that hits.
 - **Toolheads:** `ender5-duct`, `ender5-noduct`, `a350`.
 - **Tiles:** `smokies-1.0`, `smokies-1.5`, `gatlinburg-1.0`, `gatlinburg-1.5`, `beaufort-1.0`, `beaufort-1.5`.

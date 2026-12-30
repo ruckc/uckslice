@@ -41,7 +41,7 @@ HEADS = {
     "ender5-lowduct": E5.with_solid("duct", z=7.0, x0=-20, x1=20, y0=-20, y1=20),
 }
 PICTURE = ("ender5-duct", "ender5-noduct", "a350")
-COLOURS = {"pass": (40, 170, 60), "edge": (190, 220, 40), "duct": (220, 30, 30), "heater_block": (255, 140, 0), "carriage": (150, 60, 200),
+COLOURS = {"pass": (40, 170, 60), "edge": (0, 200, 220), "duct": (220, 30, 30), "heater_block": (255, 140, 0), "carriage": (150, 60, 200),
            "nozzle_cone": (230, 0, 160), "nozzle_hex": (255, 90, 180), "gantry": (120, 0, 0)}
 
 
