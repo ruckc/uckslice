@@ -1,8 +1,9 @@
 """Overprinting: a second colour printed onto a finished part, without taking it off the bed (docs/overprint.md).
 
-A prototype, not wired into the API. It answers one question: can the toolhead reach every point of an overlay
-(water, roads, buildings on a terrain tile) without hitting the part already on the bed? And it turns one OrcaSlicer
-slice of base + overlays into one G-code program that prints each colour in turn, one filament swap per colour.
+It answers one question: can the toolhead reach every point of an overlay (water, roads, buildings on a terrain
+tile) without hitting the part already on the bed? And it turns one OrcaSlicer slice of base + overlays into one
+G-code program that prints each colour in turn, one filament swap per colour. The API (overprint_api.py) runs it on
+multi-part 3MF models (read_parts).
 
 The model:
 
@@ -626,17 +627,24 @@ def _erode(mask: np.ndarray, cells: int) -> np.ndarray:
     return _dilate_rows(m, rows) <= 0
 
 
+def overlay_points(overlay_bottom: HeightMap, first_layer: float = 0.2, line_width: float = 0.45):
+    """The binding nozzle-tip positions of an overlay: x, y, z arrays. A planar-layer print reaches every column of
+    the overlay first at its lowest layer, so the binding tip height is the overlay's underside plus one layer. The
+    outer wall's centre line runs half a line width inside the outline, so the outline is eroded by that much (a
+    sliver thinner than one line keeps its cells)."""
+    ob = overlay_bottom
+    inside = np.isfinite(ob.z)
+    mask = _erode(inside, int(math.floor(line_width / 2 / ob.res)))
+    if not mask.any():
+        mask = inside
+    jj, ii = np.nonzero(mask)
+    return ob.x0 + ii * ob.res, ob.y0 + jj * ob.res, ob.z[jj, ii] + first_layer
+
+
 def check_overlay_mesh(env: Envelope, overlay_bottom: HeightMap, first_layer: float = 0.2,
                        line_width: float = 0.45, margin: float = 0.0) -> Report:
-    """Check an overlay from its mesh before slicing. A planar-layer print reaches every column of the overlay first
-    at its lowest layer, so the binding tip height is the overlay's underside plus one layer. The outer wall's centre
-    line runs half a line width inside the outline, so the outline is eroded by that much."""
-    ob = overlay_bottom
-    mask = _erode(np.isfinite(ob.z), int(math.floor(line_width / 2 / ob.res)))
-    jj, ii = np.nonzero(mask)
-    x = ob.x0 + ii * ob.res
-    y = ob.y0 + jj * ob.res
-    z = ob.z[jj, ii] + first_layer
+    """Check an overlay from its mesh before slicing (see overlay_points)."""
+    x, y, z = overlay_points(overlay_bottom, first_layer, line_width)
     return check_points(env, x, y, z, margin)
 
 
@@ -680,12 +688,13 @@ def write_3mf(path: Path, parts: list[tuple[str, np.ndarray, int]], name: str = 
     objs, comps, cfg = [], [], []
     for k, (pname, tris, filament) in enumerate(parts, 1):
         v = np.asarray(tris, float).reshape(-1, 3)
-        uniq, inv = np.unique(np.round(v, 5), axis=0, return_inverse=True)
-        t = inv.reshape(-1, 3)
+        t = _vertex_ids(v.reshape(-1, 3, 3), 1e-5)
+        uniq = np.zeros((int(t.max()) + 1 if len(t) else 0, 3))
+        uniq[t.ravel()] = v
         t = t[(t[:, 0] != t[:, 1]) & (t[:, 1] != t[:, 2]) & (t[:, 0] != t[:, 2])]
         verts = "".join(f'<vertex x="{x:.5f}" y="{y:.5f}" z="{z:.5f}"/>' for x, y, z in uniq)
         trs = "".join(f'<triangle v1="{a}" v2="{b}" v3="{c}"/>' for a, b, c in t)
-        objs.append(f'<object id="{k}" type="model"><mesh><vertices>{verts}</vertices>'
+        objs.append(f'<object id="{k}" name="{esc(pname)}" type="model"><mesh><vertices>{verts}</vertices>'
                     f'<triangles>{trs}</triangles></mesh></object>')
         comps.append(f'<component objectid="{k}"/>')
         cfg.append(f'<part id="{k}" subtype="normal_part"><metadata key="name" value="{esc(pname)}"/>'
@@ -694,7 +703,7 @@ def write_3mf(path: Path, parts: list[tuple[str, np.ndarray, int]], name: str = 
     model = ('<?xml version="1.0" encoding="UTF-8"?>\n<model unit="millimeter" xml:lang="en-US" '
              'xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">'
              '<metadata name="Application">uckslice overprint</metadata><resources>' + "".join(objs)
-             + f'<object id="{top}" type="model"><components>{"".join(comps)}</components></object>'
+             + f'<object id="{top}" name="{esc(name)}" type="model"><components>{"".join(comps)}</components></object>'
              f'</resources><build><item objectid="{top}" transform="1 0 0 0 1 0 0 0 1 0 0 0"/></build></model>')
     settings = ('<?xml version="1.0" encoding="UTF-8"?>\n<config>'
                 f'<object id="{top}"><metadata key="name" value="{esc(name)}"/>'
@@ -711,6 +720,184 @@ def write_3mf(path: Path, parts: list[tuple[str, np.ndarray, int]], name: str = 
         z.writestr("_rels/.rels", rels)
         z.writestr("3D/3dmodel.model", model)
         z.writestr("Metadata/model_settings.config", settings)
+
+
+_NS_PROD = "{http://schemas.microsoft.com/3dmanufacturing/production/2015/06}"
+
+
+def _transform(text: str | None) -> np.ndarray:
+    """A 3MF transform "m00 m01 m02 m10 m11 m12 m20 m21 m22 m30 m31 m32" as a 4 x 3 matrix (row vectors: p' = [p 1] M)."""
+    if not text:
+        return np.vstack([np.eye(3), np.zeros(3)])
+    v = [float(t) for t in text.split()]
+    if len(v) != 12:
+        raise ValueError(f"bad 3MF transform {text!r}")
+    return np.array(v).reshape(4, 3)
+
+
+@dataclass
+class Part:
+    """A named part of a multi-part 3MF: its triangles in bed coordinates, the extruder the file gives it (1-based;
+    terrainprint's overprint export numbers them in print order: land 1, water 2, roads 3, buildings 4) and its
+    display colour (#rrggbb, from 3MF basematerials), when the file says."""
+    name: str
+    tris: np.ndarray
+    extruder: int | None = None
+    colour: str | None = None
+
+
+def read_parts(data: bytes) -> list[Part]:
+    """The named parts of a 3MF, in bed coordinates (component and build transforms applied), ordered by extruder
+    (parts without one last, in file order).
+
+    One object made of components (the overprint layout: land, water, roads, buildings at their true positions) gives
+    one part per component, named by the Bambu/Orca Metadata/model_settings.config part name, else the component
+    object's name attribute. Components may live in other model files (3MF production extension, p:path). An object
+    with its own mesh is one part. Parts with the same name are joined; modifier, support-blocker and other non-normal
+    parts are left out."""
+    import io
+    import xml.etree.ElementTree as ET
+    import zipfile
+    from uckslice.thumbnails import _local
+
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        names = z.namelist()
+        models = {}
+        for n in names:
+            if n.lower().endswith(".model"):
+                models["/" + n.lstrip("/")] = ET.fromstring(z.read(n))
+        cfg_parts: dict[str, dict[str, tuple[str | None, str, int | None]]] = {}  # object -> part -> (name, subtype, extruder)
+        if "Metadata/model_settings.config" in names:
+            for o in ET.fromstring(z.read("Metadata/model_settings.config")).iter("object"):
+                parts = {}
+                for p in o.iter("part"):
+                    meta = {m.get("key"): m.get("value") for m in p.iter("metadata")}
+                    ext = meta.get("extruder")
+                    parts[p.get("id")] = (meta.get("name"), p.get("subtype") or "normal_part",
+                                          int(ext) if ext and ext.strip().isdigit() else None)
+                cfg_parts[o.get("id")] = parts
+    if not models:
+        raise ValueError("no 3D model in the 3MF")
+    objects: dict[tuple[str, str], ET.Element] = {}
+    materials: dict[tuple[str, str], list[str | None]] = {}  # basematerials group -> display colours
+    for path, root in models.items():
+        for e in root.iter():
+            if _local(e.tag) == "object":
+                objects[(path, e.get("id"))] = e
+            elif _local(e.tag) == "basematerials":
+                materials[(path, e.get("id"))] = [b.get("displaycolor") for b in e if _local(b.tag) == "base"]
+
+    def colour_of(path: str, obj) -> str | None:
+        if obj is None or obj.get("pid") is None:
+            return None
+        group = materials.get((path, obj.get("pid"))) or []
+        k = int(obj.get("pindex") or 0)
+        c = group[k] if 0 <= k < len(group) else None
+        return c[:7].lower() if c and c.startswith("#") and len(c) >= 7 else None
+    root_path = next((p for p, r in models.items() if any(_local(e.tag) == "build" for e in r)), None)
+    if root_path is None:
+        raise ValueError("the 3MF has no build items")
+
+    def mesh_of(obj) -> np.ndarray | None:
+        mesh = next((e for e in obj if _local(e.tag) == "mesh"), None)
+        if mesh is None:
+            return None
+        v = np.array([[float(e.get("x")), float(e.get("y")), float(e.get("z"))]
+                      for e in mesh.iter() if _local(e.tag) == "vertex"], float)
+        t = np.array([[int(e.get("v1")), int(e.get("v2")), int(e.get("v3"))]
+                      for e in mesh.iter() if _local(e.tag) == "triangle"], np.int64)
+        return v[t] if len(v) and len(t) else np.zeros((0, 3, 3))
+
+    def apply(tris: np.ndarray, m: np.ndarray) -> np.ndarray:
+        return tris @ m[:3] + m[3]
+
+    def flatten(path: str, oid: str, m: np.ndarray, depth: int = 0) -> np.ndarray:
+        """All triangles of an object, its components included."""
+        if depth > 16:
+            raise ValueError("3MF components nest too deeply")
+        obj = objects.get((path, oid))
+        if obj is None:
+            raise ValueError(f"3MF object {oid} is missing")
+        own = mesh_of(obj)
+        out = [apply(own, m)] if own is not None and len(own) else []
+        comps = next((e for e in obj if _local(e.tag) == "components"), None)
+        for c in ([] if comps is None else [e for e in comps if _local(e.tag) == "component"]):
+            cm = _transform(c.get("transform"))
+            sub = flatten(c.get(_NS_PROD + "path") or path, c.get("objectid"), np.vstack([cm[:3] @ m[:3], cm[3] @ m[:3] + m[3]]),
+                          depth + 1)
+            if len(sub):
+                out.append(sub)
+        return np.concatenate(out) if out else np.zeros((0, 3, 3))
+
+    found: dict[str, list[np.ndarray]] = {}
+    info: dict[str, tuple[int | None, str | None]] = {}
+    build = next(e for e in models[root_path].iter() if _local(e.tag) == "build")
+    for item in (e for e in build if _local(e.tag) == "item"):
+        path = item.get(_NS_PROD + "path") or root_path
+        oid = item.get("objectid")
+        top = objects.get((path, oid))
+        if top is None:
+            raise ValueError(f"3MF build item names a missing object {oid}")
+        bm = _transform(item.get("transform"))
+        comps = next((e for e in top if _local(e.tag) == "components"), None)
+        cfg = cfg_parts.get(oid, {})
+        if comps is None:
+            own = cfg.get(oid, (None, "normal_part", None))
+            nm = own[0] or top.get("name") or f"object {oid}"
+            found.setdefault(nm, []).append(flatten(path, oid, bm))
+            info.setdefault(nm, (own[2], colour_of(path, top)))
+            continue
+        for k, c in enumerate((e for e in comps if _local(e.tag) == "component"), 1):
+            cid = c.get("objectid")
+            cpath = c.get(_NS_PROD + "path") or path
+            cname, subtype, ext = cfg.get(cid, (None, "normal_part", None))
+            if subtype != "normal_part":
+                continue
+            child = objects.get((cpath, cid))
+            nm = cname or (child.get("name") if child is not None else None) or f"part {k}"
+            cm = _transform(c.get("transform"))
+            m = np.vstack([cm[:3] @ bm[:3], cm[3] @ bm[:3] + bm[3]])
+            found.setdefault(nm, []).append(flatten(cpath, cid, m))
+            info.setdefault(nm, (ext, colour_of(cpath, child)))
+    out = [Part(n, np.concatenate(t), *info.get(n, (None, None))) for n, t in found.items() if sum(len(a) for a in t)]
+    return sorted(out, key=lambda p: p.extruder if p.extruder is not None else 1 << 30)
+
+
+def _vertex_ids(tris: np.ndarray, tol: float = 1e-4) -> np.ndarray:
+    """An id per triangle corner (n x 3); corners closer than ``tol`` share one. Lexsort, not np.unique(axis=0),
+    which is an order of magnitude slower on large meshes."""
+    q = np.round(tris.reshape(-1, 3) / tol).astype(np.int64)
+    order = np.lexsort((q[:, 2], q[:, 1], q[:, 0]))
+    sq = q[order]
+    new = np.ones(len(sq), bool)
+    new[1:] = np.any(sq[1:] != sq[:-1], axis=1)
+    ids = np.empty(len(q), np.int64)
+    ids[order] = np.cumsum(new) - 1
+    return ids.reshape(-1, 3)
+
+
+def pieces(tris: np.ndarray) -> list[np.ndarray]:
+    """Split a mesh into its connected pieces (triangles sharing a vertex), largest first."""
+    tris = np.asarray(tris, float)
+    if not len(tris):
+        return []
+    t = _vertex_ids(tris)
+    lab = np.arange(int(t.max()) + 1)
+    e0, e1 = np.concatenate([t[:, 0], t[:, 1]]), np.concatenate([t[:, 1], t[:, 2]])
+    while True:  # min-label propagation along edges, then pointer jumping, until nothing changes
+        m = np.minimum(lab[e0], lab[e1])
+        new = lab.copy()
+        np.minimum.at(new, e0, m)
+        np.minimum.at(new, e1, m)
+        while not np.array_equal(nxt := new[new], new):
+            new = nxt
+        if np.array_equal(new, lab):
+            break
+        lab = new
+    _, label = np.unique(lab[t[:, 0]], return_inverse=True)
+    order = np.argsort(label, kind="stable")
+    cuts = np.flatnonzero(np.diff(label[order])) + 1
+    return sorted((tris[g] for g in np.split(order, cuts)), key=len, reverse=True)
 
 
 def load_mesh(path: Path) -> np.ndarray:
@@ -783,13 +970,17 @@ TOOLCHANGE_MARKER = "; OVERPRINT_TOOLCHANGE [next_extruder]"
 _STATE = re.compile(r"^(M104|M106|M107|M220|M221|SET_VELOCITY_LIMIT|M204)\b")
 _LAYER_COMMENT = re.compile(r"^;(LAYER_CHANGE|Z:|HEIGHT:)")
 
-# What each printer does at a colour swap. Ender 5 (Klipper): M600 must be a macro in printer.cfg that calls PAUSE
-# (Klipper has no built-in M600); the steppers stay on, so Z keeps its reference. A350 (Snapmaker Marlin): M600 is
-# not confirmed for the Snapmaker 2.0 firmware; the touchscreen's pause is the fallback (UNVERIFIED).
-SWAP_GCODE = {
-    "ender5": "M600 ; swap filament: PAUSE macro in printer.cfg (unload, load, purge into the air, resume)",
-    "a350": "M600 ; UNVERIFIED on Snapmaker 2.0 firmware: if it is ignored, pause on the touchscreen here",
-}
+# A colour swap, after parking above the part: "; OVERPRINT_SWAP <part> <filament>" for people reading the file, then
+# uckprint's swap command (uckprint v0.7.0), the same line on every printer: FILAMENT_SWAP COLOR=<name>, the name
+# [A-Za-z0-9_-]+. uckprint pauses the job there (pause_resume keeps the position: no SAVE_GCODE_STATE, no M600), shows
+# job.filament_swap {color, index, count}, allows extruding while paused for loading and purging, and resumes.
+SWAP_MARKER = "; OVERPRINT_SWAP"
+SWAP_COMMAND = "FILAMENT_SWAP"
+
+
+def swap_colour(part: str, filament: str) -> str:
+    """The COLOR of a swap: part and filament, anything outside [A-Za-z0-9_-] replaced by '-' (water-PLA_blue)."""
+    return re.sub(r"[^A-Za-z0-9_-]", "-", f"{part.strip()}-{filament.strip()}")
 # Park for the swap: the Ender 5 homes to the back right, where uckprint's TIMELAPSE_FRAME macro parks too (X/Y max 235);
 # the A350 park is a guess at the front left (UNVERIFIED). The purge after loading falls there.
 PARK = {"ender5": (235.0, 235.0), "a350": (5.0, 5.0)}
@@ -995,13 +1186,15 @@ class Phase:
 
 def make_phased_program(gcode: str, toolhead: Toolhead, printer: str = "ender5", order: list[int] | None = None,
                         res: float = 0.25, margin: float = 1.0, line_width: float = 0.45,
-                        z_feed: float = 300.0, on_bed: HeightMap | None = None) -> tuple[str, list[Phase]]:
+                        z_feed: float = 300.0, on_bed: HeightMap | None = None,
+                        labels: dict[int, tuple[str, str]] | None = None) -> tuple[str, list[Phase]]:
     """Reorder an Orca multi-colour program into colour phases with one swap each, check every overlay phase against
     what the phases before it left on the bed, and lift travels that would cross the part.
 
     If any phase's report is not ``ok``, that colour cannot be printed onto the part with this toolhead: print it
     separately and glue it in place (each report's regions say where). ``on_bed``: what else is on the bed already
     (e.g. a part from an earlier job, or the base mesh rasterised); its grid is then used for every check.
+    ``labels``: tool -> (part, filament), for the swap marker.
     """
     sl = split_tools(gcode)
     if not any(ln.split(";")[0].strip() == "M83" for ln in sl.header):
@@ -1043,11 +1236,12 @@ def make_phased_program(gcode: str, toolhead: Toolhead, printer: str = "ender5",
                 base = base.union(on_bed)
             env = envelope(base, toolhead)
             safe = env.safe_z(margin + 2.0)
+            part, fil = (labels or {}).get(tool, (f"colour{p + 1}", f"filament{tool + 1}"))
             out += [f"; ===== overprint: colour {p + 1} (filament {tool + 1}) onto the part =====",
                     "G91", "G1 Z2 F300 ; off the part", "G90",
                     f"G1 Z{safe:.2f} F{z_feed:.0f} ; above the whole part",
                     f"G1 X{park[0]:.1f} Y{park[1]:.1f} F6000 ; park clear of the part",
-                    SWAP_GCODE.get(printer, "M600"),
+                    f"{SWAP_MARKER} {_token(part)} {_token(fil)}", f"{SWAP_COMMAND} COLOR={swap_colour(part, fil)}",
                     f"G1 X{park[0]:.1f} Y{park[1]:.1f} Z{safe:.2f} F6000 ; back at the park position, above the part"]
             body, lifted, _ = lift_travels(body, env, [park[0], park[1], safe], margin, z_feed=z_feed)
             rep = check_gcode(env, "\n".join(mode + body), margin=0.0)
@@ -1059,6 +1253,11 @@ def make_phased_program(gcode: str, toolhead: Toolhead, printer: str = "ender5",
         printed += body
     out += sl.footer
     return "\n".join(out) + "\n", phases
+
+
+def _token(s: str) -> str:
+    """One word for a G-code comment field."""
+    return re.sub(r"[^A-Za-z0-9_.+-]+", "_", s.strip()) or "_"
 
 
 def shift_z(gcode: str, dz: float) -> str:

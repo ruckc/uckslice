@@ -14,6 +14,7 @@ TOOL_SCOPES = {
     "list_benchmarks": SCOPE_READ, "calibration_results": SCOPE_READ, "run_benchmark": SCOPE_SLICE,
     "list_laser_presets": SCOPE_READ, "create_laser_job": SCOPE_SLICE,
     "check_cnc_file": SCOPE_READ, "create_cnc_job": SCOPE_SLICE,
+    "check_overprint": SCOPE_READ, "create_overprint_job": SCOPE_SLICE,
     "upload_model": SCOPE_SLICE, "submit_slice_job": SCOPE_SLICE, "send_job_to_printer": SCOPE_SLICE,
     "start_print": SCOPE_PRINT, "request_operator_action": SCOPE_PRINT,
 }

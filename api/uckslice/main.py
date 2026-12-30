@@ -9,7 +9,7 @@ from fastapi.responses import FileResponse
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from pydantic import BaseModel
 
-from . import auth, calibration, camera, catalog, cnc_api, firmware, laser_api, notify, push, readiness
+from . import auth, calibration, camera, catalog, cnc_api, firmware, laser_api, notify, overprint_api, push, readiness
 from .auth import identity
 from .config import Settings
 from .db import DB
@@ -156,6 +156,7 @@ def create_app(settings: Settings | None = None, engine: EngineAdapter | None = 
     app.include_router(calibration.router)  # /api/benchmarks/*
     app.include_router(laser_api.router)  # /api/laser/*
     app.include_router(cnc_api.router)  # /api/cnc/*
+    app.include_router(overprint_api.router)  # /api/overprint/*
 
     def last_filament(st, pid):
         """What the printer last printed (else what was last sliced for it): the slicer's and readiness' default."""

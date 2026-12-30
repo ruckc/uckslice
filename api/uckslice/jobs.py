@@ -58,6 +58,12 @@ class JobQueue:
         if not job:
             return
         self.db.execute("UPDATE jobs SET status='slicing' WHERE id=?", (jid,))
+        if job.get("overprint"):  # one slice of every colour, turned into colour phases (overprint_api)
+            from . import overprint_api
+            done = overprint_api.process(self, job)
+            if done is None:
+                return
+            return self._finish(jid, *done)
         try:
             prof = self.profiles.resolve(job["printer"], job["nozzle"], job["filament"], bool(job["brick_layers"]))
         except ProfileError as e:
@@ -84,6 +90,9 @@ class JobQueue:
             except (benchmarks.BenchmarkError, OSError) as e:
                 return self._fail(jid, f"benchmark: {getattr(e, 'message', e)}")
             log.info("job %s: benchmark applied (%s)", jid, edit)
+        self._finish(jid, settings_sha, res)
+
+    def _finish(self, jid, settings_sha, res):
         try:
             facts = catalog.gcode_facts(res.gcode_path)
         except OSError as e:

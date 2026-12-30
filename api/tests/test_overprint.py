@@ -264,7 +264,8 @@ def test_split_tools_and_phases():
     valley = op.HeightMap.from_function(terrain, 0, 0, 160, 60, RES)
     text, phases = op.make_phased_program(ORCA_LIKE, NO_DUCT, "ender5", on_bed=valley)
     lines = text.splitlines()
-    swap = next(i for i, ln in enumerate(lines) if ln.startswith("M600"))
+    swap = next(i for i, ln in enumerate(lines) if ln.startswith("FILAMENT_SWAP COLOR="))
+    assert lines[swap - 1].startswith("; OVERPRINT_SWAP ") and "M600" not in text
     # all of filament 1 (X 100..101.4), one swap, then all of filament 2 (X 22..22.4)
     before = "\n".join(lines[:swap])
     after = "\n".join(lines[swap:])
