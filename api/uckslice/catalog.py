@@ -28,13 +28,16 @@ MESH_EXTS = {".stl", ".3mf", ".obj", ".step", ".stp", ".amf"}
 # laser designs: vectors (cut / line engrave) and images (raster engrave)
 VECTOR_EXTS = {".svg"}
 RASTER_EXTS = {".png", ".jpg", ".jpeg"}
-MODEL_EXTS = MESH_EXTS | VECTOR_EXTS | RASTER_EXTS
+# finished CNC toolpaths (terrainprint, CAM programs): checked, never sliced
+CNC_EXTS = {".cnc", ".nc"}
+MODEL_EXTS = MESH_EXTS | VECTOR_EXTS | RASTER_EXTS | CNC_EXTS
 
 
 def model_kind(filename: str) -> str:
-    """mesh (sliced for FDM), vector or raster (laser designs)."""
+    """mesh (sliced for FDM), vector or raster (laser designs), cnc (a finished CNC toolpath)."""
     ext = Path(filename).suffix.lower()
-    return "vector" if ext in VECTOR_EXTS else "raster" if ext in RASTER_EXTS else "mesh"
+    return ("vector" if ext in VECTOR_EXTS else "raster" if ext in RASTER_EXTS else "cnc" if ext in CNC_EXTS
+            else "mesh")
 MAX_MODEL_BYTES = 200 * 1024 * 1024
 ENDED = ("completed", "failed", "cancelled")
 TAG_RE = re.compile(r"^[\w][\w .+#/-]{0,39}$")

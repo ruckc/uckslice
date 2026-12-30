@@ -94,10 +94,25 @@ class SendQueue:
         if j.get("tool") == "laser":  # uckprint: no nozzle/filament; laser_w (if the preset names one) must match
             lz = json.loads(j.get("laser") or "{}")
             req = {"tool": "laser", **({"laser_w": lz["laser_w"]} if lz.get("laser_w") else {})}
+        elif j.get("tool") == "cnc":  # uckprint checks the declared bit and the part order (requirements)
+            c = json.loads(j.get("cnc") or "{}")
+            req = {"tool": "cnc", "bit": {k: v for k, v in c["bit"].items() if v is not None}}
+            if c.get("sequence"):
+                req["sequence"] = {k: v for k, v in c["sequence"].items() if v is not None}
         else:
             req = {"nozzle": j["nozzle"], "filament": j["filament"]}
-        spec = {"printer": pid, "name": Path(j["model_name"]).stem, "hold": not j.get("send_start"), "requirements": req,
+        name = Path(j["model_name"]).stem
+        if j.get("tool") == "cnc" and (sq := json.loads(j.get("cnc") or "{}").get("sequence")):
+            name += f" {sq['index'] + 1}/{sq['count']}" + (f" {sq['label']}" if sq.get("label") else "")
+        spec = {"printer": pid, "name": name, "hold": not j.get("send_start"), "requirements": req,
                 "source": {"system": "uckslice", "ref": str(j["id"])}}
+        if j.get("tool") == "cnc":
+            c = json.loads(j.get("cnc") or "{}")
+            spec["metadata"] = {"cnc": {k: c.get(k) for k in ("spindle_rpm", "stock_mm", "origin", "material")}}
+            if c.get("estimated_time_s") is not None:
+                spec["metadata"]["estimated_time_s"] = c["estimated_time_s"]
+            elif (c.get("analysis") or {}).get("estimated_s"):
+                spec["metadata"]["estimated_time_s"] = c["analysis"]["estimated_s"]
         if self.public_url:
             spec["source"]["url"] = f"{self.public_url}/jobs/{j['id']}"
         return spec

@@ -90,6 +90,8 @@ def generate(st, body: LaserBody) -> tuple[str, dict, dict]:
     kind = catalog.model_kind(m["filename"])
     if kind == "mesh":
         raise HTTPException(422, f"model {m['id']} is a 3D model, not a laser design (SVG, PNG or JPEG)")
+    if kind == "cnc":
+        raise HTTPException(422, f"model {m['id']} is a CNC toolpath, not a laser design: make a CNC job")
     f = catalog.model_file(st.s.data_dir, m)
     if not f.is_file():
         raise HTTPException(409, f"the file of model {m['id']} is missing")

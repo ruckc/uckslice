@@ -197,7 +197,7 @@ def test_presets_and_printer_tools(rc):
     assert p["status"] == "unverified" and {x["laser_w"] for x in p["presets"]} == {10, 1.6}
     assert all(x["mode"] in ("vector", "raster") for x in p["presets"])
     pr = {x["id"]: x for x in rc.get("/api/printers").json()}
-    assert pr["a350"]["tools"] == ["fdm", "laser"] and pr["a350"]["laser"]["area"] == {"x": 320, "y": 350}
+    assert pr["a350"]["tools"] == ["fdm", "laser", "cnc"] and pr["a350"]["laser"]["area"] == {"x": 320, "y": 350}
     assert pr["ender5"]["tools"] == ["fdm"]
 
 

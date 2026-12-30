@@ -7,6 +7,7 @@
 	import { isActive, jobsApi, type ApiJob, type PrintStatus as PS } from '../jobs';
 	import { BENCH_NAMES } from '../benchmarks';
 	import { fmtDuration, type LaserRun } from '../laser';
+	import type { CncRecord } from '../cnc';
 	import { fmtTime } from '../catalog';
 
 	/** One slice (or laser job) of a model, shown in the model's workspace: status, what it was made with, sending it
@@ -26,6 +27,17 @@
 		ondeleted?: () => void;
 	} = $props();
 
+	const cncRun = $derived(
+		(job as ApiJob & { tool?: string }).tool === 'cnc'
+			? ((job as ApiJob & { cnc?: CncRecord }).cnc ?? null)
+			: null
+	);
+	const cncPart = $derived(
+		cncRun?.sequence
+			? ` · part ${cncRun.sequence.index + 1} of ${cncRun.sequence.count}` +
+					(cncRun.sequence.label ? ` (${cncRun.sequence.label})` : '')
+			: ''
+	);
 	const laserRun = $derived(
 		(job as ApiJob & { tool?: string }).tool === 'laser'
 			? ((job as ApiJob & { laser?: LaserRun }).laser ?? null)
@@ -73,7 +85,7 @@
 
 <section class="job" aria-label={`Job ${job.id}`}>
 	<div class="head">
-		<strong>{laserRun ? 'Laser job' : 'Slice'} {job.id}</strong>
+		<strong>{cncRun ? 'CNC job' : laserRun ? 'Laser job' : 'Slice'} {job.id}</strong>
 		<Badge intent={statusIntent}>{job.status}</Badge>
 		{#if job.send_status}
 			<Badge
@@ -93,7 +105,7 @@
 		{/if}
 	</div>
 	<p class="muted">
-		{printerName(job.printer)}{laserRun
+		{printerName(job.printer)}{laserRun || cncRun
 			? ''
 			: ` · ${job.nozzle} mm · ${job.filament.toUpperCase()}`} ·
 		{fmtTime(job.created_at)}{job.slicer_version ? ` · ${job.slicer_version}` : ''}
@@ -117,6 +129,19 @@
 		<p class="muted">
 			Placed with the design's {laserRun.anchor === 'center' ? 'center' : 'bottom-left corner'} on the
 			work origin: set the origin and the focus at the machine before releasing it.
+		</p>
+	{/if}
+	{#if cncRun}
+		<p class="muted" data-testid="cnc-run">
+			{cncRun.bit.type} bit {cncRun.bit.diameter_mm} mm · {cncRun.spindle_rpm} rpm · {cncRun.material}
+			· stock {cncRun.stock_mm.x} × {cncRun.stock_mm.y} × {cncRun.stock_mm.z} mm{cncPart} · about
+			{fmtDuration(cncRun.estimated_time_s ?? cncRun.analysis.estimated_s)}
+		</p>
+		<p class="muted">
+			Z0 is the top of the stock, with the origin at its {cncRun.origin === 'stock-top-center'
+				? 'centre'
+				: 'front-left corner'}. Fit the bit, set X/Y there, touch off Z and declare the bit before
+			releasing it.
 		</p>
 	{/if}
 	{#if job.benchmark?.key}

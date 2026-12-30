@@ -380,7 +380,7 @@
 			<FileUpload
 				label={`Add models to “${view === 'all' ? 'Unfiled' : title}”`}
 				hint="3D models (STL, 3MF, OBJ, STEP, AMF) or laser designs (SVG, PNG, JPEG). One file opens in the slicer or the laser page; the same file twice is kept once"
-				accept=".stl,.3mf,.obj,.step,.stp,.amf,.svg,.png,.jpg,.jpeg"
+				accept=".stl,.3mf,.obj,.step,.stp,.amf,.svg,.png,.jpg,.jpeg,.cnc,.nc"
 				multiple
 				list={false}
 				{onfiles}
@@ -407,7 +407,9 @@
 							</a>
 						{:else if column.key === 'name'}
 							<a href={`/models/${row.id}`}>{row.name}</a>
-							{#if row.kind !== 'mesh'}<Badge intent="warning">laser</Badge>{/if}
+							{#if row.kind === 'cnc'}<Badge intent="warning">
+									CNC
+								</Badge>{:else if row.kind !== 'mesh'}<Badge intent="warning">laser</Badge>{/if}
 							{#if row.benchmark}<Badge intent="primary">
 									{BENCH_NAMES[row.benchmark] ?? 'benchmark'}
 								</Badge>{/if}

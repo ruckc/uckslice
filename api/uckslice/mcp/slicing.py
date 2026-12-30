@@ -143,7 +143,7 @@ def register(mcp, deps: Deps) -> None:
               annotations=ann("Upload model", destructive=False, idempotent=True, open_world=False))
     def upload_model(model_base64: str, model_filename: str, folder: str | None = None, name: str | None = None,
                      tags: list[str] | None = None, notes: str | None = None) -> dict:
-        """Store a model (STL/3MF/OBJ/STEP, or an SVG/PNG/JPEG laser design; base64) on the server and in the model
+        """Store a model (STL/3MF/OBJ/STEP, an SVG/PNG/JPEG laser design, or a .cnc/.nc CNC toolpath; base64) on the server and in the model
         catalog. Returns model_id and model_ref, either of which submit_slice_job accepts.
         Organize it in the same call: folder is a path like 'Brackets/Garage' (created if missing; '' = unfiled; see
         list_models for the existing tree, and reuse a folder when one fits), name is the catalog name (default: the
@@ -198,7 +198,8 @@ def register(mcp, deps: Deps) -> None:
                 cm = catalog.get_model(st.db, model_id)
                 name, src = cm["filename"], catalog.model_file(st.s.data_dir, cm)
                 if catalog.model_kind(name) != "mesh":
-                    raise ToolError(f"model {model_id} is a laser design, not a 3D model: use create_laser_job")
+                    raise ToolError(f"model {model_id} is a laser design or CNC file, not a 3D model: use "
+                                    "create_laser_job or create_cnc_job")
                 if not src.is_file():
                     raise ToolError(f"the file of model {model_id} is missing")
             else:

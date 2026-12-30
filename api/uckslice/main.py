@@ -9,7 +9,7 @@ from fastapi.responses import FileResponse
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from pydantic import BaseModel
 
-from . import auth, calibration, camera, catalog, firmware, laser_api, notify, push, readiness
+from . import auth, calibration, camera, catalog, cnc_api, firmware, laser_api, notify, push, readiness
 from .auth import identity
 from .config import Settings
 from .db import DB
@@ -151,6 +151,7 @@ def create_app(settings: Settings | None = None, engine: EngineAdapter | None = 
     app.include_router(firmware.router)  # /api/firmware/* (relayed from uckprint)
     app.include_router(calibration.router)  # /api/benchmarks/*
     app.include_router(laser_api.router)  # /api/laser/*
+    app.include_router(cnc_api.router)  # /api/cnc/*
 
     def last_filament(st, pid):
         """What the printer last printed (else what was last sliced for it): the slicer's and readiness' default."""
@@ -164,7 +165,7 @@ def create_app(settings: Settings | None = None, engine: EngineAdapter | None = 
     def printer_view(st, pid):
         p = st.printers[pid]
         return {"id": pid, "name": p["name"], "bed": p["bed"], "nozzles": p.get("nozzles", []),
-                "tools": p.get("tools") or ["fdm"], "laser": p.get("laser"), "last_filament": last_filament(st, pid)}
+                "tools": p.get("tools") or ["fdm"], "laser": p.get("laser"), "cnc": p.get("cnc"), "last_filament": last_filament(st, pid)}
 
     def get_printer(request: Request, pid: str):
         if pid not in request.app.state.printers:
@@ -227,7 +228,8 @@ def create_app(settings: Settings | None = None, engine: EngineAdapter | None = 
         if model is None and model_id is None:
             raise HTTPException(422, "give a model file or a model_id")
         if model is not None and catalog.model_kind(model.filename or "") != "mesh":
-            raise HTTPException(422, "that is a laser design, not a 3D model: make a laser job (POST /api/laser/jobs)")
+            raise HTTPException(422, "that is a laser design or CNC file, not a 3D model: make a laser job "
+                                     "(POST /api/laser/jobs) or a CNC job (POST /api/cnc/jobs)")
         opts = prepare_job_options(request, printer, nozzle, filament, brick_layers, overrides, derived_profile)
         brick_layers = opts["brick"]
         actor = identity.user_label(identity.request_user(request))
@@ -236,8 +238,8 @@ def create_app(settings: Settings | None = None, engine: EngineAdapter | None = 
             if model_id is not None:
                 cm = catalog.get_model(st.db, model_id)
                 if catalog.model_kind(cm["filename"]) != "mesh":
-                    raise HTTPException(422, f"model {model_id} is a laser design, not a 3D model: make a laser job "
-                                             "(POST /api/laser/jobs)")
+                    raise HTTPException(422, f"model {model_id} is a laser design or CNC file, not a 3D model: make "
+                                             "a laser job (POST /api/laser/jobs) or a CNC job (POST /api/cnc/jobs)")
                 if model is None:
                     src = catalog.model_file(st.s.data_dir, cm)
                     if not src.is_file():

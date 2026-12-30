@@ -7,6 +7,7 @@
 	import { isActive, jobsApi, type ApiJob } from '../../../../lib/jobs';
 	import SliceWorkspace from '../../../../lib/model/SliceWorkspace.svelte';
 	import LaserWorkspace from '../../../../lib/model/LaserWorkspace.svelte';
+	import CncWorkspace from '../../../../lib/model/CncWorkspace.svelte';
 	import ModelDetails from '../../../../lib/model/ModelDetails.svelte';
 
 	/** A catalog model's one page. Paths (one route, so the page and its 3D bed stay put while the view changes):
@@ -116,7 +117,7 @@
 		{ label: m?.name ?? id, href: `/models/${id}` }
 	]);
 	const tabs = $derived([
-		{ id: 'work', label: m?.kind === 'mesh' ? 'Slice' : 'Laser' },
+		{ id: 'work', label: m?.kind === 'mesh' ? 'Slice' : m?.kind === 'cnc' ? 'CNC' : 'Laser' },
 		{ id: 'details', label: 'Details' }
 	]);
 	const subtitle = $derived(
@@ -171,6 +172,8 @@
 					<ModelDetails model={m} {printers} onchange={load} />
 				{:else if m.kind === 'mesh'}
 					<SliceWorkspace model={m} {file} {fileError} {printers} {job} {gcode} {...workspace} />
+				{:else if m.kind === 'cnc'}
+					<CncWorkspace model={m} {printers} {job} {...workspace} />
 				{:else}
 					<LaserWorkspace model={m} {printers} {job} {gcode} {...workspace} />
 				{/if}
