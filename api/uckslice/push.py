@@ -32,6 +32,7 @@ EVENTS: dict[str, str] = {
     "print_failed": "Print failed or cancelled",
     "print_paused": "Print paused",
     "print_resumed": "Print resumed",
+    "filament_swap": "Filament swap (overprinting: load the next colour)",
     "needs_reset": "Printer needs reset (clear the bed)",
     "operator_action_requested": "Operator action requested (load filament, etc.)",
 }

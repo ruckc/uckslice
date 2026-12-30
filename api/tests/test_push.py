@@ -145,7 +145,8 @@ def state(frm, to, **kw):
 def test_defaults_primary_events_only(client):
     prefs = client.post("/api/push/subscribe", json={"subscription": SUB}).json()["prefs"]
     assert {k for k, v in prefs.items() if v} == {"slice_finished", "slice_failed", "print_finished", "print_failed",
-                                                  "needs_reset", "operator_action_requested", "upload_failed"}
+                                                  "needs_reset", "operator_action_requested", "upload_failed",
+                                                  "filament_swap"}
 
 
 def test_watcher_started_paused_resumed_finished(client, monkeypatch, uckprint):
@@ -158,6 +159,16 @@ def test_watcher_started_paused_resumed_finished(client, monkeypatch, uckprint):
     assert events(sent) == ["print_started", "print_paused", "print_resumed", "print_finished", "needs_reset"]
     assert bodies(sent)[0] == ("Print started on Creality Ender 5", "benchy")
     assert bodies(sent)[-1] == ("Creality Ender 5 needs reset", "Creality Ender 5 finished: clear the bed")
+
+
+def test_watcher_filament_swap(client, monkeypatch, uckprint):
+    """uckprint >= 0.7: an overprint job waits at a colour swap; the swap's end (filament_swap null) says nothing."""
+    w, sent = make_watcher(client, monkeypatch)
+    w.handle("job.filament_swap", {"job_id": "j_1", "printer": "ender5",
+                                   "filament_swap": {"color": "water-petg", "index": 1, "count": 2}})
+    w.handle("job.filament_swap", {"job_id": "j_1", "printer": "ender5", "filament_swap": None})
+    assert events(sent) == ["filament_swap"]
+    assert bodies(sent)[0][0] == "Load water-petg on Creality Ender 5 (swap 1 of 2)"
 
 
 def test_watcher_cancelled_and_failed(client, monkeypatch, uckprint):

@@ -227,6 +227,8 @@ def status_view(pid: str, p: dict) -> dict:
         "temperatures": {k: {"actual": v.get("actual"), "target": v.get("target")} for k, v in heaters.items()},
         "current_job": {"file": (cj.get("file") or {}).get("name") or cj.get("name"), "uckprint_job_id": cj.get("id"),
                         "state": cj.get("state"),
+                        # waiting at an overprint colour swap (uckprint >= 0.7): {color, index, count}, else null
+                        "filament_swap": cj.get("filament_swap"),
                         "uckslice_job_id": src.get("ref") if src.get("system") == "uckslice" else None},
         "progress": {"percent": prog.get("percent"), "print_time_s": prog.get("elapsed_s"),
                      "time_left_s": prog.get("remaining_s"), "layer": prog.get("layer"), "z_mm": prog.get("z_mm")},

@@ -143,11 +143,25 @@ class UckprintWatcher:
         except Exception:
             log.exception("timelapse for %s", ujid)
 
+    def _swap(self, data: dict) -> None:
+        """An overprint job waits at a colour swap (uckprint >= 0.7): tell people which colour to load."""
+        sw = data.get("filament_swap")
+        if not isinstance(sw, dict) or not sw.get("color"):
+            return  # the swap is over
+        pid = data.get("printer")
+        pname = self.printers.get(pid, {}).get("name", pid or "the printer")
+        n = f" (swap {sw.get('index')} of {sw.get('count')})" if sw.get("index") and sw.get("count") else ""
+        self.push.notify("filament_swap", f"Load {sw['color']} on {pname}{n}",
+                         "Load the filament, purge with Extrude, then Resume", "/printers", f"print-{pid}")
+
     def handle(self, ev: str, data: dict) -> None:
         if ev == "printer.console":
             line = data.get("line")
             if data.get("printer") and isinstance(line, str):
                 self._console.setdefault(data["printer"], collections.deque(maxlen=200)).append((time.time(), line))
+            return
+        if ev == "job.filament_swap":
+            self._swap(data)
             return
         if ev != "job.state":
             return

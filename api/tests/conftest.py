@@ -143,6 +143,7 @@ class FakeUckprint:
         self.camera_down = False
         self.stream_requests: list[httpx.Request] = []
         self.current = {}  # printer id -> uckprint job id printing now
+        self.swap = {}  # printer id -> current_job.filament_swap {color, index, count} (uckprint >= 0.7)
         self.reprints: list = []
         self.controls: list = []
         self.gcodes: list = []
@@ -173,7 +174,8 @@ class FakeUckprint:
             "readiness": self.readiness[pid], "current_job": None,
             "queue": {"paused": False,
                       "length": sum(1 for j in self.jobs.values() if j["printer"] == pid and j["state"] == "queued")},
-            "camera_ids": [], **({"current_job": {"id": self.current[pid]}} if pid in self.current else {}),
+            "camera_ids": [], **({"current_job": {"id": self.current[pid], "filament_swap": self.swap.get(pid)}}
+                                  if pid in self.current else {}),
             **({"firmware": {"capabilities": {"timelapse_macro": True}}} if self.timelapse_macro else {})})
 
     def get_readiness(self, request, pid):
