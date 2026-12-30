@@ -1,6 +1,6 @@
 <script lang="ts">
 	import '@ruckc/truss-ui/styles.css';
-	import { AppShell, Button, NavList, Toaster } from '@ruckc/truss-ui';
+	import { AppShell, NavList, Toaster } from '@ruckc/truss-ui';
 	import { page } from '$app/state';
 	import { onMount } from 'svelte';
 	import { logout, me, type AuthUser } from '../lib/auth';
@@ -27,6 +27,13 @@
 		{ label: 'MCP', href: '/settings/mcp', icon: 'key' },
 		{ label: 'Notifications', href: '/settings/notifications', icon: 'bell' }
 	];
+	// "Install app" lives in the account (avatar) menu; AppShell shows it while the browser offers installing
+	const installPrompt = {
+		get canInstall() {
+			return installable;
+		},
+		install: promptInstall
+	};
 	onMount(() => {
 		initInstallPrompt();
 		installable = canInstall();
@@ -37,6 +44,7 @@
 		return poll(refreshOpenRequests);
 	});
 	const items = $derived([
+		{ label: 'Dashboard', href: '/', icon: 'home', current: path === '/' },
 		{ label: 'Models', href: '/models', icon: 'layers', current: path.startsWith('/models') },
 		{
 			label: 'Queue',
@@ -67,6 +75,7 @@
 	persistPrefs={false}
 	user={shellUser}
 	{accountItems}
+	{installPrompt}
 	onsignout={logout}
 	labels={{ signOut: 'Log out' }}
 	navToggle="always"
@@ -74,16 +83,21 @@
 >
 	{#snippet sidebar({ collapsed, peeking })}
 		<!-- the app drawer: a drawer on phones, a docked list or (collapsed) an icon rail above -->
-		<NavList
-			label="Main"
-			orientation="vertical"
-			{items}
-			collapseLabelBelow={collapsed && !peeking ? 100000 : undefined}
-		/>
-		{#if installable && (!collapsed || peeking)}
-			<Button size="sm" variant="minimal" onclick={promptInstall}>Install app</Button>
-		{/if}
+		<div class="side">
+			<NavList
+				label="Main"
+				orientation="vertical"
+				{items}
+				collapseLabelBelow={collapsed && !peeking ? 100000 : undefined}
+			/>
+		</div>
 	{/snippet}
 	{@render children()}
 </AppShell>
 <Toaster />
+
+<style>
+	.side {
+		padding: 0.5rem;
+	}
+</style>

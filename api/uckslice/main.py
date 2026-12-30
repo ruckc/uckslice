@@ -480,13 +480,16 @@ def create_app(settings: Settings | None = None, engine: EngineAdapter | None = 
         return out
 
     @app.get("/api/prints/recent")
-    def recent_prints(request: Request, limit: int = 30):
-        """Past and current prints across printers, newest first, with what is needed to print them again."""
+    def recent_prints(request: Request, limit: int = 30, needs_verdict: bool = False):
+        """Past and current prints across printers, newest first, with what is needed to print them again.
+        needs_verdict: only finished prints (completed or failed) nobody has judged yet (the dashboard)."""
+        where = "WHERE p.verdict IS NULL AND p.outcome IN ('completed', 'failed') " if needs_verdict else ""
         rows = request.app.state.db.all(
-            "SELECT p.id, p.job_id, p.model_id, p.printer, p.outcome, p.verdict, p.end_reason, p.started_at, "
-            "p.ended_at, p.timelapse, j.model_name, j.filament, j.nozzle, j.status AS job_status FROM prints p "
-            "LEFT JOIN jobs j ON j.id = p.job_id ORDER BY COALESCE(p.ended_at, p.started_at, p.created_at) DESC "
-            "LIMIT ?", (max(1, min(limit, 200)),))
+            "SELECT p.id, p.job_id, p.model_id, p.printer, p.outcome, p.verdict, p.notes, p.end_reason, p.started_at, "
+            "p.ended_at, p.timelapse, COALESCE(j.model_name, m.name) AS model_name, j.filament, j.nozzle, "
+            "j.status AS job_status FROM prints p LEFT JOIN jobs j ON j.id = p.job_id "
+            "LEFT JOIN models m ON m.id = p.model_id " + where +
+            "ORDER BY COALESCE(p.ended_at, p.started_at, p.created_at) DESC LIMIT ?", (max(1, min(limit, 200)),))
         return [dict(r) for r in rows]
 
     def print_row(st, print_id):

@@ -64,6 +64,7 @@ export interface RecentPrint {
 	filament: string | null;
 	nozzle: string | null;
 	job_status: string | null;
+	notes?: string | null;
 	/** null (none) | rendering | ready | "failed: why" */
 	timelapse: string | null;
 }
@@ -136,6 +137,9 @@ export const jobsApi = {
 	renderTimelapse: async (printId: number): Promise<void> => {
 		await req(`/prints/${printId}/timelapse`, { method: 'POST' });
 	},
+	/** finished prints nobody has judged yet (the dashboard) */
+	needsVerdict: async (limit = 50): Promise<RecentPrint[]> =>
+		(await req(`/prints/recent?needs_verdict=true&limit=${limit}`)).json(),
 	recentPrints: async (limit = 30): Promise<RecentPrint[]> =>
 		(await req(`/prints/recent?limit=${limit}`)).json(),
 	printers: async (): Promise<{ id: string; name: string; bed?: Bed }[]> =>

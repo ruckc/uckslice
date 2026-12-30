@@ -62,13 +62,6 @@
 </script>
 
 <Page title="Printers" subtitle="Reset machines and confirm they are ready for the model to print">
-	<Callout intent="primary" title="You are the machine reset">
-		The model drives slicing and starting prints, but only a person can physically reset a printer.
-		Clear the bed, load the filament and fit the nozzle, then mark it ready here. Until you do, the
-		model's <code>start_print</code> is refused. Every print start or end flips the printer back to “Needs
-		reset”.
-	</Callout>
-
 	{#if error}
 		<Callout intent="danger" title="Backend unreachable">{error}</Callout>
 	{/if}

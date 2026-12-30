@@ -518,6 +518,12 @@ def test_recent_prints(client, uckprint):
                (jid, "ender5", "failed", "uckprint"))
     [p] = client.get("/api/prints/recent").json()
     assert p["job_id"] == jid and p["outcome"] == "failed" and p["filament"] == "pla" and p["job_status"] == "done"
+    for outcome, verdict in (("completed", None), ("completed", "success"), ("cancelled", None), ("printing", None)):
+        db.execute("INSERT INTO prints(job_id, printer, outcome, verdict, source, ended_at) VALUES(?,?,?,?,?,now())",
+                   (jid, "ender5", outcome, verdict, "uckprint"))
+    todo = client.get("/api/prints/recent?needs_verdict=true").json()
+    assert sorted(x["outcome"] for x in todo) == ["completed", "failed"] and all(x["verdict"] is None for x in todo)
+    assert len(client.get("/api/prints/recent").json()) == 5
 
 
 def test_new_material_created_listed_sliced_and_deleted(editor_client):
